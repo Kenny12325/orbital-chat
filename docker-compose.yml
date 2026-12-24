@@ -1,4 +1,4 @@
-# Publica atrás do Traefik do Coolify. O domínio vem do .env (ORBITAL_DOMINIO=...).
+# Publica atrás do Traefik do Coolify. O domínio vem do .env (ORBITAL_DOMINIO=... e, se quiser um segundo, ORBITAL_DOMINIO_2).
 services:
   orbital:
     build: {context: ., network: host}
@@ -15,12 +15,12 @@ services:
       - "traefik.enable=true"
       - "traefik.docker.network=coolify"
       - "traefik.http.services.orbital.loadbalancer.server.port=3000"
-      - "traefik.http.routers.orbital.rule=Host(`${ORBITAL_DOMINIO}`)"
+      - "traefik.http.routers.orbital.rule=Host(`${ORBITAL_DOMINIO}`) || Host(`${ORBITAL_DOMINIO_2:-${ORBITAL_DOMINIO}}`)"
       - "traefik.http.routers.orbital.entrypoints=https"
       - "traefik.http.routers.orbital.tls=true"
       - "traefik.http.routers.orbital.tls.certresolver=letsencrypt"
       - "traefik.http.routers.orbital.service=orbital"
-      - "traefik.http.routers.orbital-http.rule=Host(`${ORBITAL_DOMINIO}`)"
+      - "traefik.http.routers.orbital-http.rule=Host(`${ORBITAL_DOMINIO}`) || Host(`${ORBITAL_DOMINIO_2:-${ORBITAL_DOMINIO}}`)"
       - "traefik.http.routers.orbital-http.entrypoints=http"
       - "traefik.http.routers.orbital-http.middlewares=orbital-https"
       - "traefik.http.middlewares.orbital-https.redirectscheme.scheme=https"
