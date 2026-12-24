@@ -114,22 +114,27 @@ function createPeer(id, name) {
   pc.ontrack = (e) => {
     const track = e.track;
     if (track.kind === 'video') {
-      showStage(e.streams[0], `Tela de ${peer.name}`);
-      track.onended = () => { if (!screenStream) hideStage(); };
-      track.onmute = () => { if (!screenStream) hideStage(); };
+      // Quem encerra a tela é o estado do participante (peer-state) ou a saída dele.
+      // `mute` não serve: também dispara quando a rede só engasga.
+      peer.screen = e.streams[0];
+      refreshStage(id);
     } else if (track.kind === 'audio') {
       const audio = document.createElement('audio');
       audio.autoplay = true;
       audio.srcObject = e.streams[0] || new MediaStream([track]);
       document.body.appendChild(audio);
       peer.audioEls.add(audio);
-      track.onended = () => { audio.remove(); peer.audioEls.delete(audio); };
+      const drop = () => { audio.remove(); peer.audioEls.delete(audio); };
+      track.onended = drop;
+      // removeTrack do outro lado não dispara `ended`, só tira a trilha do stream
+      audio.srcObject.addEventListener('removetrack', (ev) => { if (ev.track === track) drop(); });
     }
   };
 
   pc.onconnectionstatechange = () => {
-    if (['failed', 'disconnected'].includes(pc.connectionState)) {
-      console.warn(`Conexão com ${peer.name}: ${pc.connectionState}`);
+    if (pc.connectionState === 'failed') {
+      toast(`Sem conexão direta com ${peer.name}. Tentando de novo…`);
+      pc.restartIce();
     }
   };
 
@@ -140,7 +145,20 @@ function createPeer(id, name) {
 
 function addLocalTracks(pc) {
   if (micStream) for (const t of micStream.getAudioTracks()) pc.addTrack(t, micStream);
-  if (screenStream) for (const t of screenStream.getTracks()) pc.addTrack(t, screenStream);
+  if (screenStream) addScreenTracks(pc);
+}
+
+function addScreenTracks(pc) {
+  for (const t of screenStream.getTracks()) {
+    const sender = pc.addTrack(t, screenStream);
+    if (t.kind !== 'video') continue;
+    // Teto de bitrate generoso para 1080p60
+    const params = sender.getParameters();
+    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+    params.encodings[0].maxBitrate = 8_000_000;
+    params.encodings[0].maxFramerate = 60;
+    sender.setParameters(params).catch((err) => console.warn('Bitrate não aplicado:', err));
+  }
 }
 
 function removeTracksOfKind(kind, stream) {
@@ -159,6 +177,20 @@ function sendSignal(to, data) {
   }
 }
 
+// O WebRTC começa em ~300 kbps e a tela abre borrada (270p) por vários segundos.
+// O Chrome aceita uma banda inicial maior pelo SDP; se a rede não aguentar, ele reduz.
+function withStartBitrate({ type, sdp }) {
+  const hint = 'x-google-start-bitrate=3000';
+  const sections = sdp.split(/(?=^m=)/m).map((section) => {
+    if (!section.startsWith('m=video')) return section;
+    return section.replace(/^a=rtpmap:(\d+) (?:VP8|VP9|H264|AV1)\/90000\r\n/gm, (line, pt) => {
+      const hasFmtp = new RegExp(`^a=fmtp:${pt} `, 'm').test(section);
+      return hasFmtp ? line : `${line}a=fmtp:${pt} ${hint}\r\n`;
+    }).replace(/^(a=fmtp:\d+ (?!apt=|x-google)[^\r\n]*)/gm, `$1;${hint}`);
+  });
+  return { type, sdp: sections.join('') };
+}
+
 async function handleSignal(from, data) {
   let peer = peers.get(from);
   if (!peer) peer = createPeer(from, 'Participante');
@@ -169,7 +201,7 @@ async function handleSignal(from, data) {
         (peer.makingOffer || pc.signalingState !== 'stable');
       peer.ignoreOffer = !peer.polite && offerCollision;
       if (peer.ignoreOffer) return;
-      await pc.setRemoteDescription(data.description);
+      await pc.setRemoteDescription(withStartBitrate(data.description));
       if (data.description.type === 'offer') {
         await pc.setLocalDescription();
         sendSignal(from, { description: pc.localDescription });
@@ -189,11 +221,25 @@ function closePeer(id) {
   peer.pc.close();
   for (const a of peer.audioEls) a.remove();
   peers.delete(id);
+  refreshStage();
 }
 
 // ---------- Tela compartilhada ----------
+// Mostra a tela de `preferId` (quem acabou de começar); sem ela, mantém a atual;
+// se a atual acabou, passa para outra tela aberta ou esconde o palco.
+function refreshStage(preferId) {
+  const current = $('stage-video').srcObject;
+  const live = [...peers].filter(([, p]) => p.screen);
+  const chosen = live.find(([id]) => id === preferId) ||
+    live.find(([, p]) => p.screen === current) || live[0];
+  if (screenStream && (current === screenStream || !chosen)) showStage(screenStream, 'Sua tela (prévia)');
+  else if (chosen) showStage(chosen[1].screen, `Tela de ${chosen[1].name}`);
+  else hideStage();
+}
+
 function showStage(stream, label) {
   const video = $('stage-video');
+  if (video.srcObject === stream && !$('stage').hidden) return;
   video.srcObject = stream;
   $('stage-label').textContent = label;
   $('stage').hidden = false;
@@ -209,11 +255,17 @@ function hideStage() {
 
 function startStats() {
   clearInterval(statsTimer);
+  let lastFrames = null;
+  let lastAt = 0;
   const update = () => {
     const v = $('stage-video');
-    if (v.videoWidth) {
-      $('stage-stats').textContent = `${v.videoWidth}×${v.videoHeight}`;
-    }
+    if (!v.videoWidth) return;
+    const frames = v.getVideoPlaybackQuality().totalVideoFrames;
+    const now = performance.now();
+    const fps = lastFrames === null ? '' : ` · ${Math.max(0, Math.round((frames - lastFrames) * 1000 / (now - lastAt)))} FPS`;
+    lastFrames = frames;
+    lastAt = now;
+    $('stage-stats').textContent = `${v.videoWidth}×${v.videoHeight}${fps}`;
   };
   update();
   statsTimer = setInterval(update, 2000);
@@ -228,11 +280,12 @@ async function toggleShare() {
   try {
     screenStream = await navigator.mediaDevices.getDisplayMedia({
       video: {
-        width: { ideal: 1920, min: 1280 },
-        height: { ideal: 1080, min: 720 },
+        // só `ideal`/`max`: getDisplayMedia rejeita `min` e `exact` com TypeError
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
         frameRate: { ideal: 60, max: 60 },
       },
-      audio: true, // áudio da tela/aba quando o navegador oferecer
+      audio: { restrictOwnAudio: true }, // sem devolver as vozes da própria chamada; áudio da tela/aba quando o navegador oferecer
     });
   } catch (err) {
     screenStream = null;
@@ -249,21 +302,9 @@ async function toggleShare() {
     videoTrack.onended = () => stopShare(); // parou pelo botão do navegador
   }
 
-  for (const peer of peers.values()) {
-    for (const t of screenStream.getTracks()) peer.pc.addTrack(t, screenStream);
-    // Teto de bitrate generoso para 1080p60
-    for (const sender of peer.pc.getSenders()) {
-      if (sender.track && sender.track.kind === 'video') {
-        const params = sender.getParameters();
-        if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-        params.encodings[0].maxBitrate = 8_000_000;
-        params.encodings[0].maxFramerate = 60;
-        sender.setParameters(params).catch(() => {});
-      }
-    }
-  }
+  for (const peer of peers.values()) addScreenTracks(peer.pc);
 
-  showStage(screenStream, 'Sua tela (prévia)');
+  refreshStage();
   $('btn-share').textContent = '⏹️ Parar compartilhamento';
   $('btn-share').classList.add('active');
   broadcastState();
@@ -279,7 +320,7 @@ function stopShare() {
     }
   }
   for (const t of stream.getTracks()) t.stop();
-  hideStage();
+  refreshStage();
   $('btn-share').textContent = '🖥️ Compartilhar tela';
   $('btn-share').classList.remove('active');
   broadcastState();
@@ -367,7 +408,11 @@ function join() {
       addSystem(`${msg.name || 'Alguém'} saiu da sala.`);
     } else if (msg.type === 'peer-state') {
       const peer = peers.get(msg.id);
-      if (peer) { peer.state = msg.state || {}; renderPeers(); }
+      if (peer) {
+        peer.state = msg.state || {};
+        if (!peer.state.sharing && peer.screen) { peer.screen = null; refreshStage(); }
+        renderPeers();
+      }
     } else if (msg.type === 'chat') {
       addChat(msg.name, msg.text, msg.at);
     } else if (msg.type === 'signal') {
