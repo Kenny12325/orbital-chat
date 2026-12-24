@@ -1,0 +1,1 @@
+{"dependencies":{"ws":"^8.18.0"},"description":"Protótipo web de chat, voz e compartilhamento de tela estilo Discord (WebRTC em malha).","engines":{"node":">=18"},"main":"server.js","name":"orbital-chat","private":true,"scripts":{"start":"node server.js"},"version":"0.1.0"}

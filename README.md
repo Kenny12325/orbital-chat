@@ -1,0 +1,55 @@
+# Orbital Chat — protótipo
+
+Protótipo web estilo Discord, feito para testar com amigos: **chat de texto, chamada de voz e compartilhamento de tela** pedindo **1920×1080 a 60 FPS** (mínimo aceitável 1280×720). Sem contas, sem banco de dados: você entra com um nome e um código de sala combinado com os amigos.
+
+## Como rodar localmente
+
+Pré-requisito: [Node.js](https://nodejs.org) 18 ou mais novo.
+
+```bash
+npm install
+npm start
+```
+
+Abra **http://localhost:3000**, escolha nome e código da sala e entre. Para testar sozinho, abra uma segunda aba (ou janela anônima) com outro nome e o mesmo código de sala.
+
+## Testar com amigos
+
+### Na mesma rede (Wi-Fi de casa)
+
+1. Rode `npm start` no seu PC.
+2. Descubra o IP local do PC (ex.: `192.168.0.10`) e passe para os amigos: `http://192.168.0.10:3000`.
+3. **Atenção:** navegadores só liberam microfone e captura de tela em `localhost` ou **HTTPS**. Pelo IP da rede local (HTTP), o chat funciona, mas voz e tela provavelmente serão bloqueados pelo navegador. Para testar voz/tela de verdade, use a opção abaixo.
+
+### Pela internet (recomendado)
+
+Publique o projeto em uma hospedagem Node com HTTPS automático, por exemplo Render, Railway, Fly.io ou um VPS seu com domínio e certificado. Em geral é só apontar para esta pasta, comando de start `npm start`; a porta vem da variável `PORT`, que o servidor já respeita. Com o link HTTPS em mãos, cada amigo abre, usa o mesmo código de sala e pronto.
+
+## Como funciona
+
+- **Servidor** (`server.js`): serve a página e faz a sinalização WebSocket (quem entra, chat, troca de ofertas WebRTC). Não grava nada.
+- **Voz e tela**: WebRTC **em malha** — cada participante conecta direto com todos os outros. O áudio da tela/aba vai junto quando o navegador oferece essa opção na janela de compartilhamento (Chrome/Edge no PC).
+- **Tela**: o cliente pede 1920×1080 a 60 FPS, com teto de 8 Mbps por espectador e prioridade para fluidez. A resolução/FPS reais dependem do monitor de quem compartilha, do navegador e da internet dos dois lados; o navegador pode reduzir sozinho se a conexão apertar.
+
+## Limitações conhecidas
+
+- **Grupos pequenos:** malha funciona bem até umas **6 pessoas**. Acima disso, quem compartilha tela precisa enviar uma cópia do vídeo para cada espectador, e o PC/internet sentem. Para grupos maiores, o passo seguinte é um servidor de mídia (SFU), como LiveKit ou mediasoup.
+- **Redes restritivas:** hoje só há STUN público do Google. Em algumas redes (NAT simétrico, Wi-Fi de empresa/faculdade, certos 4G), a conexão direta pode falhar. A solução futura é um **servidor TURN** (ex.: coturn próprio ou serviço pago), que retransmite o tráfego.
+- **Sem contas nem histórico:** fechou a aba, saiu da sala; mensagens não ficam salvas. Qualquer pessoa com o código entra na sala, então use códigos difíceis de adivinhar.
+- **Celular:** dá para entrar, conversar e assistir tela compartilhada. Compartilhar a tela **do celular** pelo navegador geralmente não é suportado; compartilhe pelo PC.
+
+## Conferir resolução e FPS da tela
+
+- Na barra abaixo do vídeo aparece a resolução recebida (ex.: `1920×1080`).
+- Para FPS e bitrate detalhados: no Chrome, abra `chrome://webrtc-internals` em outra aba durante o compartilhamento e veja as estatísticas da trilha de vídeo.
+- Se ficar abaixo de 720p/60: feche downloads, prefira cabo de rede, compartilhe a janela do jogo em vez da tela inteira e confira se o monitor está em 1080p ou mais.
+
+## Estrutura
+
+```
+server.js          servidor HTTP + sinalização WebSocket
+public/index.html  página
+public/styles.css  visual escuro responsivo
+public/app.js      cliente: chat, voz, tela, WebRTC
+package.json       dependência única: ws
+```
