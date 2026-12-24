@@ -64,7 +64,8 @@ Publique o projeto em uma hospedagem Node com HTTPS automático, por exemplo Ren
 
 ## Conferir resolução e FPS da tela
 
-- Na barra abaixo do vídeo aparecem a resolução e o FPS recebidos (ex.: `1920×1080 · 60 FPS`).
+- Com mais de uma tela aberta, clique numa delas para ampliar e de novo para voltar à grade.
+- Na barra abaixo de cada tela aparecem a resolução e o FPS recebidos (ex.: `1920×1080 · 60 FPS`).
 - Para bitrate e outros detalhes: no Chrome, abra `chrome://webrtc-internals` em outra aba durante o compartilhamento e veja as estatísticas da trilha de vídeo.
 - Se ficar abaixo de 720p/60: feche downloads, prefira cabo de rede, compartilhe a janela do jogo em vez da tela inteira e confira se o monitor está em 1080p ou mais.
 

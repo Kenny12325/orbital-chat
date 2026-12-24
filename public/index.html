@@ -33,7 +33,7 @@
       </label>
       <button id="btn-join" class="btn primary">Entrar</button>
       <p id="join-error" class="error" hidden></p>
-      <a id="download" class="download" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows (<span id="download-size"></span>)</a>
+      <a class="download" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows<span></span></a>
     </div>
   </section>
 
@@ -57,19 +57,12 @@
         </label>
         <button id="btn-deafen" class="btn"><svg class="i"><use href="#i-ear"/></svg><span>Silenciar todos</span></button>
         <button id="btn-leave" class="btn danger"><svg class="i"><use href="#i-exit"/></svg><span>Sair da sala</span></button>
+        <a class="download" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows<span></span></a>
       </div>
     </aside>
 
     <main class="main">
-      <div id="stage" class="stage" hidden>
-        <video id="stage-video" autoplay playsinline muted></video>
-        <div class="stage-bar">
-          <span id="stage-label">Tela compartilhada</span>
-          <span id="stage-stats" class="stats"></span>
-          <span id="stage-volume"></span>
-          <button id="btn-fullscreen" class="vbtn" title="Tela cheia"><svg class="i"><use href="#i-full"/></svg></button>
-        </div>
-      </div>
+      <div id="stage" class="stage" hidden></div>
       <div class="chat">
         <div id="messages" class="messages" aria-live="polite"></div>
         <form id="chat-form" class="chat-form">

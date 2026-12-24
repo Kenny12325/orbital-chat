@@ -304,35 +304,54 @@ const BLAST = 8; // botão "Estourar" = 800%
 
 function loadVolume(name) {
   const saved = parseFloat(localStorage.getItem(`orbital-vol-${name}`));
-  return { level: saved >= 0 && saved <= 3 ? saved : 1, muted: false, blast: false };
+  return { level: saved >= 0 && saved <= 1 ? saved : 1, muted: false };
 }
+
+// O controle vai de 0 a 100 na metade esquerda e de 100% a 800% na direita: até o
+// normal o ajuste é fino, e do estouro dá para voltar arrastando, sem salto.
+const toGain = (pos) => (pos <= 50 ? pos / 50 : BLAST ** ((pos - 50) / 50));
+const toPos = (gain) => (gain <= 1 ? gain * 50 : 50 + 50 * Math.log(gain) / Math.log(BLAST));
 
 function volumeControl(vol, name, onChange) {
   const box = document.createElement('div');
   box.className = 'volume';
   box.innerHTML = `<button type="button" class="vbtn v-mute"></button>
-    <input type="range" min="0" max="300" step="5">
+    <input type="range" min="0" max="100" step="1">
     <output></output>
-    <button type="button" class="vbtn v-blast" title="Volume no talo, só para você">Estourar</button>`;
+    <button type="button" class="vbtn v-blast"></button>`;
   const [mute, range, out, blast] = box.children;
   range.setAttribute('aria-label', `Volume de ${name}`);
+  range.title = 'Arraste ou use a roda do mouse';
   const paint = () => {
+    const loud = vol.level > 1.005;
     mute.innerHTML = icon(vol.muted ? 'vol-off' : 'vol');
     mute.title = vol.muted ? `Voltar a ouvir ${name}` : `Silenciar ${name} só para você`;
     mute.classList.toggle('on', vol.muted);
-    blast.classList.toggle('on', vol.blast);
-    range.value = Math.round(vol.level * 100);
-    out.textContent = vol.muted ? 'mudo' : vol.blast ? `${BLAST * 100}%` : `${range.value}%`;
+    blast.textContent = loud ? 'Normal' : 'Estourar';
+    blast.title = loud ? 'Voltar para 100%' : 'Volume no talo, só para você';
+    box.classList.toggle('loud', loud && !vol.muted);
+    range.value = toPos(vol.level);
+    range.style.setProperty('--pos', `${toPos(vol.level)}%`);
+    out.textContent = vol.muted ? 'mudo' : `${Math.round(vol.level * 100)}%`;
+    range.setAttribute('aria-valuetext', out.textContent);
     onChange();
   };
-  mute.onclick = () => { vol.muted = !vol.muted; paint(); };
-  blast.onclick = () => { vol.blast = !vol.blast; vol.muted = false; paint(); };
-  range.oninput = () => {
-    vol.level = range.value / 100;
-    vol.muted = vol.blast = false;
-    localStorage.setItem(`orbital-vol-${name}`, vol.level);
+  const set = (level) => {
+    vol.level = level;
+    vol.muted = false;
+    // o estouro não volta sozinho na próxima vez
+    localStorage.setItem(`orbital-vol-${name}`, Math.min(level, 1));
     paint();
   };
+  const move = (pos) => set(toGain(Math.abs(pos - 50) < 3 ? 50 : Math.max(0, Math.min(100, pos)))); // encaixa em 100%
+  mute.onclick = () => { vol.muted = !vol.muted; paint(); };
+  blast.onclick = () => set(vol.level > 1.005 ? 1 : BLAST);
+  range.oninput = () => move(Number(range.value));
+  box.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 5 : -5;
+    move(Math.round(toPos(vol.level) / 5) * 5 + step);
+  }, { passive: false });
   paint();
   return box;
 }
@@ -341,7 +360,7 @@ function applyVolume(peer) {
   for (const a of peer.audios) {
     const isScreen = a.stream === peer.screen || a.stream.getVideoTracks().length > 0;
     const vol = isScreen ? peer.screenVol : peer.vol;
-    const gain = vol.muted || deafened ? 0 : vol.blast ? BLAST : vol.level;
+    const gain = vol.muted || deafened ? 0 : vol.level;
     // Até 100% toca pelo <audio>, que o cancelamento de eco do navegador enxerga.
     // Acima disso o <audio> não chega: só aí entra o amplificador.
     a.el.volume = Math.min(gain, 1);
@@ -419,7 +438,7 @@ function createPeer(id, name) {
       // Quem encerra a tela é o estado do participante (peer-state) ou a saída dele.
       // `mute` não serve: também dispara quando a rede só engasga.
       peer.screen = e.streams[0];
-      refreshStage(id);
+      refreshStage();
     } else if (track.kind === 'audio') {
       const el = document.createElement('audio');
       el.autoplay = true;
@@ -564,53 +583,86 @@ function closePeer(id) {
 }
 
 // ---------- Tela compartilhada ----------
-// Mostra a tela de `preferId` (quem acabou de começar); sem ela, mantém a atual;
-// se a atual acabou, passa para outra tela aberta ou esconde o palco.
-function refreshStage(preferId) {
-  const current = $('stage-video').srcObject;
-  const live = [...peers].filter(([, p]) => p.screen);
-  const chosen = live.find(([id]) => id === preferId) ||
-    live.find(([, p]) => p.screen === current) || live[0];
-  if (screenStream && (current === screenStream || !chosen)) showStage(screenStream, 'Sua tela (prévia)');
-  else if (chosen) showStage(chosen[1].screen, `Tela de ${chosen[1].name}`, chosen[1]);
-  else hideStage();
+// Um quadro por tela aberta. Clicar numa delas a deixa grande; clicar de novo volta à grade.
+const tiles = new Map(); // id de quem compartilha ('eu' para a própria) -> { el, video, stats, frames, at }
+let focusedTile = null;
+
+function refreshStage() {
+  const open = new Map();
+  for (const [id, p] of peers) if (p.screen) open.set(id, p.screen);
+  if (screenStream) open.set('eu', screenStream);
+
+  for (const [id, tile] of tiles) {
+    if (open.get(id) !== tile.video.srcObject) { tile.video.srcObject = null; tile.el.remove(); tiles.delete(id); }
+  }
+  for (const [id, stream] of open) if (!tiles.has(id)) tiles.set(id, createTile(id, stream));
+
+  if (!tiles.has(focusedTile)) focusedTile = null;
+  layoutStage();
+  clearInterval(statsTimer);
+  if (tiles.size) statsTimer = setInterval(updateStats, 2000);
 }
 
-function showStage(stream, label, peer) {
-  const video = $('stage-video');
-  if (video.srcObject === stream && !$('stage').hidden) return;
+function createTile(id, stream) {
+  const peer = peers.get(id);
+  const el = document.createElement('div');
+  el.className = 'tile';
+  el.innerHTML = `<video autoplay playsinline muted></video>
+    <div class="tile-bar"><span class="tile-name"></span><span class="stats"></span>
+      <button type="button" class="vbtn" title="Tela cheia">${icon('full')}</button></div>`;
+  const video = el.querySelector('video');
+  video.muted = true; // o som sai pelo <audio> do participante
   video.srcObject = stream;
-  $('stage-label').textContent = label;
+  const label = peer ? peer.name : 'Sua tela';
+  el.querySelector('.tile-name').textContent = label;
+  const full = el.querySelector('.vbtn');
   // volume da tela separado do volume da voz
-  $('stage-volume').replaceChildren(...(peer
-    ? [volumeControl(peer.screenVol, `tela de ${peer.name}`, () => applyVolume(peer))] : []));
-  $('stage').hidden = false;
-  startStats();
-}
-
-function hideStage() {
-  $('stage').hidden = true;
-  $('stage-video').srcObject = null;
-  $('stage-stats').textContent = '';
-  clearInterval(statsTimer);
-}
-
-function startStats() {
-  clearInterval(statsTimer);
-  let lastFrames = null;
-  let lastAt = 0;
-  const update = () => {
-    const v = $('stage-video');
-    if (!v.videoWidth) return;
-    const frames = v.getVideoPlaybackQuality().totalVideoFrames;
-    const now = performance.now();
-    const fps = lastFrames === null ? '' : ` · ${Math.max(0, Math.round((frames - lastFrames) * 1000 / (now - lastAt)))} FPS`;
-    lastFrames = frames;
-    lastAt = now;
-    $('stage-stats').textContent = `${v.videoWidth}×${v.videoHeight}${fps}`;
+  if (peer) full.before(volumeControl(peer.screenVol, `tela de ${peer.name}`, () => applyVolume(peer)));
+  full.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen());
+  video.onclick = () => {
+    if (tiles.size < 2 || document.fullscreenElement) return;
+    focusedTile = focusedTile === id ? null : id;
+    layoutStage();
   };
-  update();
-  statsTimer = setInterval(update, 2000);
+  $('stage').appendChild(el);
+  return { el, video, stats: el.querySelector('.stats'), frames: null, at: 0 };
+}
+
+// Divisão que deixa cada tela (16:9) maior no espaço que sobrou
+function bestColumns(n) {
+  const { clientWidth: w, clientHeight: h } = $('stage');
+  let best = 1;
+  let bestWidth = 0;
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols);
+    const width = Math.min(w / cols, (h / rows - 40) * 16 / 9); // 40 = barra com nome e volume
+    if (width > bestWidth) { bestWidth = width; best = cols; }
+  }
+  return best;
+}
+
+function layoutStage() {
+  const stage = $('stage');
+  stage.hidden = tiles.size === 0;
+  stage.classList.toggle('focused', focusedTile !== null);
+  stage.style.setProperty('--cols', bestColumns(tiles.size));
+  stage.style.setProperty('--side', Math.max(1, tiles.size - 1));
+  for (const [id, tile] of tiles) {
+    tile.el.classList.toggle('big', id === focusedTile);
+    tile.video.title = tiles.size < 2 ? '' : id === focusedTile ? 'Clique para voltar à grade' : 'Clique para ampliar';
+  }
+}
+
+function updateStats() {
+  for (const tile of tiles.values()) {
+    if (!tile.video.videoWidth) continue;
+    const frames = tile.video.getVideoPlaybackQuality().totalVideoFrames;
+    const now = performance.now();
+    const fps = tile.frames === null ? '' : ` · ${Math.max(0, Math.round((frames - tile.frames) * 1000 / (now - tile.at)))} FPS`;
+    tile.frames = frames;
+    tile.at = now;
+    tile.stats.textContent = `${tile.video.videoWidth}×${tile.video.videoHeight}${fps}`;
+  }
 }
 
 async function toggleShare() {
@@ -804,11 +856,6 @@ $('chat-input').addEventListener('paste', (e) => {
 $('btn-deafen').addEventListener('click', toggleDeafen);
 $('btn-share').addEventListener('click', toggleShare);
 $('btn-leave').addEventListener('click', leave);
-$('btn-fullscreen').addEventListener('click', () => {
-  const stage = $('stage');
-  if (document.fullscreenElement) document.exitFullscreen();
-  else if (stage.requestFullscreen) stage.requestFullscreen();
-});
 $('chat-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const input = $('chat-input');
@@ -820,17 +867,22 @@ $('chat-form').addEventListener('submit', (e) => {
 
 // Oferece o app só no Windows, fora do próprio app e se o servidor tiver o arquivo
 if (/Windows/.test(navigator.userAgent) && !(window.chrome && window.chrome.webview)) {
-  fetch($('download').href, { method: 'HEAD' })
+  const links = document.querySelectorAll('.download');
+  fetch(links[0].href, { method: 'HEAD' })
     .then((r) => {
       if (!r.ok) return;
-      $('download-size').textContent = `${Math.ceil(r.headers.get('content-length') / 1024)} KB`;
-      $('download').hidden = false;
+      for (const link of links) {
+        const size = r.headers.get('content-length');
+        link.querySelector('span').textContent = size ? ` (${Math.ceil(size / 1024)} KB)` : '';
+        link.hidden = false;
+      }
     })
     .catch(() => {});
 }
 
 $('input-name').value = localStorage.getItem('orbital-name') || '';
 $('input-room').value = localStorage.getItem('orbital-room') || '';
+new ResizeObserver(() => { if (tiles.size) layoutStage(); }).observe($('stage'));
 paintJoinPhoto();
 const savedQuality = localStorage.getItem('orbital-quality');
 if (BITRATE[savedQuality]) $('quality').value = savedQuality;
