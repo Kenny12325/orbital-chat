@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Orbital Chat — protótipo</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <section id="join-screen" class="join-screen">
+    <div class="join-card">
+      <h1>🛰️ Orbital Chat</h1>
+      <p class="subtitle">Protótipo de chat, voz e compartilhamento de tela.<br>Combine um código de sala com seus amigos e entre.</p>
+      <label>Seu nome
+        <input id="input-name" type="text" maxlength="40" placeholder="Ex.: Vitor" autocomplete="name">
+      </label>
+      <label>Código da sala
+        <input id="input-room" type="text" maxlength="40" placeholder="Ex.: jogatina" autocomplete="off">
+      </label>
+      <button id="btn-join" class="btn primary big">Entrar na sala</button>
+      <p id="join-error" class="error" hidden></p>
+      <p class="hint">Microfone e tela só funcionam em <strong>localhost</strong> ou site com <strong>HTTPS</strong>.</p>
+    </div>
+  </section>
+
+  <section id="app" class="app" hidden>
+    <aside class="sidebar">
+      <header class="room-header">
+        <h2 id="room-title"># sala</h2>
+        <span id="conn-status" class="status">conectando…</span>
+      </header>
+      <h3>Participantes</h3>
+      <ul id="peer-list" class="peer-list"></ul>
+      <div class="controls">
+        <button id="btn-mic" class="btn">🎙️ Entrar na voz</button>
+        <button id="btn-share" class="btn">🖥️ Compartilhar tela</button>
+        <button id="btn-leave" class="btn danger">Sair da sala</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div id="stage" class="stage" hidden>
+        <video id="stage-video" autoplay playsinline></video>
+        <div class="stage-bar">
+          <span id="stage-label">Tela compartilhada</span>
+          <span id="stage-stats" class="stats"></span>
+          <button id="btn-fullscreen" class="btn small">⛶ Tela cheia</button>
+        </div>
+      </div>
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" type="text" maxlength="2000" placeholder="Mensagem para a sala…" autocomplete="off">
+        <button type="submit" class="btn primary">Enviar</button>
+      </form>
+    </main>
+  </section>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
