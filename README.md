@@ -13,6 +13,16 @@ npm start
 
 Abra **http://localhost:3000**, escolha nome e código da sala e entre. Para testar sozinho, abra uma segunda aba (ou janela anônima) com outro nome e o mesmo código de sala.
 
+### Servidor em Rust (opcional, bem mais leve)
+
+O `src/main.rs` faz o mesmo que o `server.js`, com a página embutida no binário: imagem de ~1,5 MB e menos de 1 MB de RAM parado. Os dois usam a mesma pasta `public/`.
+
+```bash
+cargo run --release          # http://localhost:3000
+```
+
+Para publicar atrás do Traefik do Coolify: crie um `.env` com `ORBITAL_DOMINIO=seu.dominio` e rode `docker compose up -d --build`.
+
 ## Testar com amigos
 
 ### Na mesma rede (Wi-Fi de casa)
@@ -40,16 +50,19 @@ Publique o projeto em uma hospedagem Node com HTTPS automático, por exemplo Ren
 
 ## Conferir resolução e FPS da tela
 
-- Na barra abaixo do vídeo aparece a resolução recebida (ex.: `1920×1080`).
-- Para FPS e bitrate detalhados: no Chrome, abra `chrome://webrtc-internals` em outra aba durante o compartilhamento e veja as estatísticas da trilha de vídeo.
+- Na barra abaixo do vídeo aparecem a resolução e o FPS recebidos (ex.: `1920×1080 · 60 FPS`).
+- Para bitrate e outros detalhes: no Chrome, abra `chrome://webrtc-internals` em outra aba durante o compartilhamento e veja as estatísticas da trilha de vídeo.
 - Se ficar abaixo de 720p/60: feche downloads, prefira cabo de rede, compartilhe a janela do jogo em vez da tela inteira e confira se o monitor está em 1080p ou mais.
 
 ## Estrutura
 
 ```
-server.js          servidor HTTP + sinalização WebSocket
+server.js          servidor HTTP + sinalização WebSocket (Node)
+src/main.rs        o mesmo servidor em Rust
+Dockerfile         imagem mínima do servidor Rust
+docker-compose.yml publicação com HTTPS (Traefik/Coolify)
 public/index.html  página
 public/styles.css  visual escuro responsivo
 public/app.js      cliente: chat, voz, tela, WebRTC
-package.json       dependência única: ws
+package.json       dependência única do servidor Node: ws
 ```
