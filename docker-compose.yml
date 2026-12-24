@@ -9,6 +9,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 64m
     logging: {driver: json-file, options: {max-size: 1m, max-file: "2"}}
+    volumes: ["./baixar:/baixar:ro"] # OrbitalChat.exe (ver app/)
     networks: [coolify]
     labels:
       - "traefik.enable=true"

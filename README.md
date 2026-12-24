@@ -23,6 +23,20 @@ cargo run --release          # http://localhost:3000
 
 Para publicar atrás do Traefik do Coolify: crie um `.env` com `ORBITAL_DOMINIO=seu.dominio` e rode `docker compose up -d --build`.
 
+### App para Windows (`app/`)
+
+Janela Win32 em Rust com o WebView2 que já vem no Windows: ~300 KB. Ele abre a página do servidor, então toda novidade do site aparece nele sem baixar de novo. O endereço é fixado na compilação:
+
+```bash
+cd app && ORBITAL_URL=https://seu.dominio/ RUSTFLAGS="-C target-feature=+crt-static" cargo xwin build --release --target x86_64-pc-windows-msvc
+```
+
+Ponha o `OrbitalChat.exe` em `baixar/` no servidor e o link aparece na tela de entrada para quem usa Windows.
+
+### Arquivos
+
+Até 1 GB, direto de um PC para o outro pela conexão WebRTC. O servidor não recebe nem guarda nada; por isso quem envia precisa ficar na sala até o outro terminar.
+
 ## Testar com amigos
 
 ### Na mesma rede (Wi-Fi de casa)

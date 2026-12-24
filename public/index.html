@@ -3,39 +3,60 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Orbital Chat — protótipo</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🛰️</text></svg>">
+<title>Orbital Chat</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23ffb454%22 stroke-width=%222%22><circle cx=%2212%22 cy=%2212%22 r=%224%22 fill=%22%23ffb454%22/><ellipse cx=%2212%22 cy=%2212%22 rx=%2211%22 ry=%225%22 transform=%22rotate(-30 12 12)%22/></svg>">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <svg hidden>
+    <symbol id="i-orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5" fill="currentColor"/><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-30 12 12)"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M9 9v2a3 3 0 0 0 5 2M15 9V5a3 3 0 0 0-6-1M5 11a7 7 0 0 0 11 5.7M19 11a7 7 0 0 1-.6 2.8M12 18v4M3 3l18 18"/></symbol>
+    <symbol id="i-screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-ear" viewBox="0 0 24 24"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="2" y="14" width="5" height="7" rx="2"/><rect x="17" y="14" width="5" height="7" rx="2"/></symbol>
+    <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12"/></symbol>
+    <symbol id="i-vol-off" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM17 9.5l5 5M22 9.5l-5 5"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11-8.500 8.500a5 5 0 0 1-7-7L13 4a3.500 3.500 0 0 1 5 5l-8.500 8.500a1.700 1.700 0 0 1-2.500-2.500L15 7"/></symbol>
+    <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+  </svg>
+
   <section id="join-screen" class="join-screen">
     <div class="join-card">
-      <h1>🛰️ Orbital Chat</h1>
-      <p class="subtitle">Protótipo de chat, voz e compartilhamento de tela.<br>Combine um código de sala com seus amigos e entre.</p>
+      <h1><svg class="i"><use href="#i-orbit"/></svg>Orbital</h1>
+      <button id="btn-photo" type="button" class="photo" title="Escolher sua foto"></button>
       <label>Seu nome
-        <input id="input-name" type="text" maxlength="40" placeholder="Ex.: Vitor" autocomplete="name">
+        <input id="input-name" type="text" maxlength="40" autocomplete="name">
       </label>
       <label>Código da sala
-        <input id="input-room" type="text" maxlength="40" placeholder="Ex.: jogatina" autocomplete="off">
+        <input id="input-room" type="text" maxlength="40" placeholder="Invente um e passe para os amigos" autocomplete="off">
       </label>
-      <button id="btn-join" class="btn primary big">Entrar na sala</button>
+      <button id="btn-join" class="btn primary">Entrar</button>
       <p id="join-error" class="error" hidden></p>
-      <p class="hint">Microfone e tela só funcionam em <strong>localhost</strong> ou site com <strong>HTTPS</strong>.</p>
+      <a id="download" class="download" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows (<span id="download-size"></span>)</a>
     </div>
   </section>
 
   <section id="app" class="app" hidden>
     <aside class="sidebar">
       <header class="room-header">
-        <h2 id="room-title"># sala</h2>
+        <h2 id="room-title"></h2>
         <span id="conn-status" class="status">conectando…</span>
       </header>
-      <h3>Participantes</h3>
       <ul id="peer-list" class="peer-list"></ul>
       <div class="controls">
-        <button id="btn-mic" class="btn">🎙️ Entrar na voz</button>
-        <button id="btn-share" class="btn">🖥️ Compartilhar tela</button>
-        <button id="btn-leave" class="btn danger">Sair da sala</button>
+        <button id="btn-mic" class="btn"><svg class="i"><use href="#i-mic"/></svg><span>Entrar na voz</span></button>
+        <button id="btn-share" class="btn"><svg class="i"><use href="#i-screen"/></svg><span>Compartilhar tela</span></button>
+        <label class="quality">Qualidade
+          <select id="quality">
+            <option value="720-30">720p · 30 FPS</option>
+            <option value="720-60">720p · 60 FPS</option>
+            <option value="1080-30">1080p · 30 FPS</option>
+            <option value="1080-60" selected>1080p · 60 FPS</option>
+          </select>
+        </label>
+        <button id="btn-deafen" class="btn"><svg class="i"><use href="#i-ear"/></svg><span>Silenciar todos</span></button>
+        <button id="btn-leave" class="btn danger"><svg class="i"><use href="#i-exit"/></svg><span>Sair da sala</span></button>
       </div>
     </aside>
 
@@ -45,17 +66,24 @@
         <div class="stage-bar">
           <span id="stage-label">Tela compartilhada</span>
           <span id="stage-stats" class="stats"></span>
-          <button id="btn-fullscreen" class="btn small">⛶ Tela cheia</button>
+          <span id="stage-volume"></span>
+          <button id="btn-fullscreen" class="vbtn" title="Tela cheia"><svg class="i"><use href="#i-full"/></svg></button>
         </div>
       </div>
-      <div id="messages" class="messages" aria-live="polite"></div>
-      <form id="chat-form" class="chat-form">
-        <input id="chat-input" type="text" maxlength="2000" placeholder="Mensagem para a sala…" autocomplete="off">
-        <button type="submit" class="btn primary">Enviar</button>
-      </form>
+      <div class="chat">
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <form id="chat-form" class="chat-form">
+          <button id="btn-file" type="button" class="vbtn" title="Enviar arquivo (até 1 GB)"><svg class="i"><use href="#i-clip"/></svg></button>
+          <input id="chat-input" type="text" maxlength="2000" placeholder="Mensagem" autocomplete="off">
+          <button type="submit" class="btn primary">Enviar</button>
+        </form>
+      </div>
     </main>
   </section>
 
+  <input id="pick-photo" type="file" accept="image/*" hidden>
+  <input id="pick-file" type="file" multiple hidden>
+  <div id="drop" class="drop" hidden>Solte para enviar à sala</div>
   <div id="toast" class="toast" hidden></div>
   <script src="app.js"></script>
 </body>

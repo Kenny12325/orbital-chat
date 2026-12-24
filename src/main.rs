@@ -14,7 +14,10 @@ use axum::{
         ws::{rejection::WebSocketUpgradeRejection, Message, Utf8Bytes, WebSocket, WebSocketUpgrade},
         State,
     },
-    http::header::{CACHE_CONTROL, CONTENT_TYPE},
+    http::{
+        header::{CACHE_CONTROL, CONTENT_TYPE},
+        StatusCode,
+    },
     response::{IntoResponse, Response},
     routing::get,
     Router,
@@ -184,6 +187,14 @@ async fn index(
     }
 }
 
+/// App do Windows: lido do disco só na hora do download, para não ficar na RAM.
+async fn download() -> Response {
+    match std::fs::read("/baixar/OrbitalChat.exe") {
+        Ok(exe) => ([(CONTENT_TYPE, "application/vnd.microsoft.portable-executable")], exe).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let port = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3000u16);
@@ -191,6 +202,7 @@ async fn main() {
         .route("/", get(index))
         .route("/app.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../public/app.js")) }))
         .route("/styles.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../public/styles.css")) }))
+        .route("/baixar/OrbitalChat.exe", get(download))
         .with_state(Arc::new(Hub::default()));
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("porta ocupada");
     println!("Orbital Chat rodando em http://localhost:{port}");
