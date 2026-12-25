@@ -617,7 +617,7 @@ impl FromRequestParts<Shared> for Admin {
 
 const CSP: &str = "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; \
     connect-src 'self' ws: wss:; style-src 'self'; object-src 'none'; base-uri 'none'; \
-    form-action 'self'; frame-ancestors 'none'";
+    frame-src https://mesa.178-105-150-139.sslip.io; form-action 'self'; frame-ancestors 'none'";
 
 fn asset(mime: &'static str, body: impl Into<axum::body::Body>) -> Response {
     let headers = [

@@ -52,7 +52,7 @@
       <p id="join-error" class="error" hidden></p>
       <a class="download link" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows<span></span></a>
       <a class="link" href="/baixar/OrbitalChat.apk">Baixar para Android (APK)</a>
-      <a class="link" href="https://mesa.178-105-150-139.sslip.io/" target="_blank" rel="noopener">🐒 Saru Mesa — jogar com os macacos</a>
+      <a class="link" href="https://mesa.178-105-150-139.sslip.io/" target="_blank" rel="noopener">🐒 Boteco dos macacos: jogar sem conta</a>
       <a class="link" href="/privacidade">Privacidade</a>
     </div>
   </section>
@@ -65,7 +65,7 @@
       <span class="rail-sep"></span>
       <button id="rail-jump" type="button" class="rail-item" title="Ir para um canal (Ctrl+K)"><svg class="i"><use href="#i-search"/></svg></button>
       <a class="rail-item download" href="/baixar/OrbitalChat.exe" title="Baixar para Windows" hidden><svg class="i"><use href="#i-get"/></svg></a>
-      <a class="rail-item rail-jogo" href="https://mesa.178-105-150-139.sslip.io/" target="_blank" rel="noopener" title="Saru Mesa — jogos dos macacos">🐒</a>
+      <button id="rail-jogo" type="button" class="rail-item rail-jogo" title="Boteco dos macacos: Uno, Monopoly, Rabisco e Stop">🐒</button>
     </nav>
 
     <aside id="sidebar" class="sidebar">
@@ -94,9 +94,11 @@
         <button id="btn-menu" type="button" class="ibtn only-small" title="Canais"><svg class="i"><use href="#i-menu"/></svg></button>
         <svg class="i"><use id="top-icon" href="#i-hash"/></svg><strong id="top-name"></strong>
         <span class="grow"></span>
+        <button id="btn-jogo" type="button" class="btn small" title="Jogar com quem está no servidor">🐒 Jogar</button>
         <label id="search-box" class="search-box" hidden><input id="search" type="search" placeholder="Buscar" maxlength="100"><svg class="i"><use href="#i-search"/></svg></label>
         <button id="btn-members" type="button" class="ibtn" title="Mostrar ou esconder pessoas"><svg class="i"><use href="#i-people"/></svg></button>
       </header>
+      <div id="jogo" class="jogo" hidden></div>
       <div class="content">
         <div id="center" class="center">
           <div id="stage" class="stage" hidden></div>

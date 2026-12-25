@@ -208,6 +208,7 @@ function openChannel(id, around) {
   if (!c) return;
   if (view !== null) drafts.set(view, $('chat-input').value);
   const changed = view !== id;
+  if (!$('jogo').hidden) showGame(false);
   view = id;
   store.set(`orbital-last-${server ?? 'code'}`, id);
   if (c.kind === 'voice') joinVoice(id);
@@ -295,12 +296,75 @@ function renderCallGrid(screens) {
     return card;
   });
   if (voiceChannel !== view) nodes.push(button('btn primary', 'Entrar na voz', () => joinVoice(view)));
+  else nodes.push(button('btn', '🐒 Jogar com eles', toggleGame));
   grid.replaceChildren(...nodes);
 }
 
 function paintSpeaking() {
   for (const node of document.querySelectorAll('[data-conn]')) node.classList.toggle('speaking', speaking.has(node.dataset.conn));
+  tellGame();
 }
+
+// ---------- Boteco dos macacos: a mesa do servidor, dentro do Orbital ----------
+const MESA = 'https://mesa.178-105-150-139.sslip.io';
+let mesaDe = null; // código da mesa aberta
+
+/// Apelido curto da conta: a mesa só precisa saber de quem é cada voz.
+function orbId(key) {
+  let h = 0xcbf29ce484222325n;
+  for (const c of `orb:${key}`) h = BigInt.asUintN(64, (h ^ BigInt(c.codePointAt(0))) * 0x100000001b3n);
+  return h.toString(36);
+}
+
+async function mesaCode() {
+  if (mode === 'guild') return servers.find((s) => s.id === server)?.mesa;
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`mesa:${myRoom}`));
+  return [...new Uint8Array(hash)].slice(0, 10).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function toggleGame() {
+  const box = $('jogo');
+  if (!box.hidden) { showGame(false); return; }
+  const code = await mesaCode();
+  if (!code) { toast('Abra um servidor para jogar com ele.'); return; }
+  if (mesaDe !== code) {
+    const frame = el('iframe');
+    const name = mode === 'guild' ? person(me).name : myName;
+    const where = mode === 'guild' ? servers.find((s) => s.id === server).name : myRoom;
+    frame.src = `${MESA}/?${new URLSearchParams({ sala: `orb-${code}`, nome: name.slice(0, 18), nomeSala: where.slice(0, 28), orb: orbId(myKey()), embed: '1' })}`;
+    frame.title = 'Boteco dos macacos';
+    frame.allow = 'autoplay; clipboard-write; fullscreen';
+    box.replaceChildren(frame);
+    mesaDe = code;
+  }
+  showGame(true);
+}
+
+function showGame(on) {
+  $('jogo').hidden = !on;
+  $('app').classList.toggle('jogando', on);
+  $('btn-jogo').textContent = on ? 'Voltar ao chat' : mesaDe ? '🐒 Voltar ao jogo' : '🐒 Jogar';
+  $('rail-jogo').classList.toggle('active', on);
+  drawer(null);
+  if (on) { $('jogo').firstChild.focus(); paintSpeaking(); }
+}
+
+function closeGame() {
+  if (!mesaDe) return;
+  mesaDe = null;
+  $('jogo').replaceChildren();
+  showGame(false);
+}
+
+/// Quem fala na chamada mexe a boca do macaco.
+function tellGame() {
+  const frame = $('jogo').firstChild;
+  if (!frame) return;
+  const ids = [...speaking].map((id) => (id === myId ? myKey() : mode === 'guild' ? peers.get(id)?.key : id)).filter(Boolean).map(orbId);
+  frame.contentWindow.postMessage({ saru: 'falando', ids }, MESA);
+}
+
+window.addEventListener('message', (e) => { if (e.origin === MESA && e.data?.saru === 'fechar') closeGame(); });
 
 function chime(up) {
   try {
@@ -1012,6 +1076,7 @@ function openInvite(code) {
 
 /// Limpa da tela o que era do servidor anterior.
 function clearServer() {
+  closeGame();
   if (view !== null) drafts.set(view, $('chat-input').value);
   if (voiceChannel !== null) {
     voiceChannel = null; // antes do endCall, para ele não mandar estado ao servidor novo
@@ -1245,6 +1310,8 @@ $('btn-deafen').onclick = toggleDeafen;
 $('btn-share').onclick = toggleShare;
 $('btn-voice').onclick = startMic;
 $('btn-hang').onclick = hangUp;
+$('btn-jogo').onclick = toggleGame;
+$('rail-jogo').onclick = toggleGame;
 $('voice-where').onclick = () => { if (mode === 'guild') openChannel(voiceChannel); };
 $('quality').onchange = changeQuality;
 $('btn-me').onclick = () => openProfile($('btn-me'));
