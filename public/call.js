@@ -406,7 +406,7 @@ function createPeer({ id, name, who }) {
 
   // Trilhas locais já ativas (voz/tela) para quem acabou de entrar
   if (micStream) for (const t of micStream.getAudioTracks()) pc.addTrack(t, micStream);
-  if (screenStream) addScreenTracks(pc);
+  if (screenStream) { addScreenTracks(peer); limitScreens(); } // mais um para dividir a subida
   offerAllFiles(id);
   return peer;
 }
@@ -419,49 +419,100 @@ function peerState(id, state) {
   callChanged();
 }
 
-const BITRATE = { '720-30': 2_500_000, '720-60': 4_000_000, '1080-30': 5_000_000, '1080-60': 8_000_000 };
+const BITRATE = { '720-30': 2_500_000, '720-60': 4_000_000, '1080-30': 5_000_000, '1080-60': 12_000_000 };
+const UPLOAD = 14_000_000; // subida total que a tela pode usar, somando todos os espectadores
 
 function quality() {
   const [height, fps] = $('quality').value.split('-').map(Number);
   return { height, fps, bitrate: BITRATE[$('quality').value] };
 }
 
-function captureLimits() {
-  const { height, fps } = quality();
+/// Na malha cada espectador recebe uma cópia própria: a subida é dividida entre eles, sem passar
+/// do teto da qualidade nem cair abaixo de um terço dele (4 Mbps em 1080p 60).
+function bitratePerViewer() {
+  const { bitrate } = quality();
+  return Math.round(Math.max(bitrate / 3, Math.min(bitrate, UPLOAD / Math.max(1, peers.size))));
+}
+
+function captureLimits({ height, fps } = quality()) {
+  const width = height * 16 / 9;
   // só `ideal`/`max`: getDisplayMedia rejeita `min` e `exact` com TypeError
   return {
-    width: { max: height * 16 / 9 },
-    height: { max: height },
+    width: { ideal: width, max: width },
+    height: { ideal: height, max: height },
     frameRate: { ideal: fps, max: fps },
   };
 }
 
+/// Um ajuste por vez em cada envio: dois `setParameters` cruzados fazem o segundo ser recusado.
+const tuning = new WeakMap(); // sender -> Promise do último ajuste
 function limitSender(sender) {
-  const { fps, bitrate } = quality();
-  const params = sender.getParameters();
-  if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-  params.encodings[0].maxBitrate = bitrate;
-  params.encodings[0].maxFramerate = fps;
-  // a resolução escolhida fica; se a rede ou o PC apertar, quem cede é o FPS
-  params.degradationPreference = 'maintain-resolution';
-  sender.setParameters(params).catch((err) => console.warn('Qualidade não aplicada:', err));
+  const next = (tuning.get(sender) || Promise.resolve()).then(async () => {
+    if (!sender.track) return; // a tela já fechou
+    const params = sender.getParameters();
+    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+    const [encoding] = params.encodings;
+    encoding.maxBitrate = bitratePerViewer();
+    encoding.maxFramerate = quality().fps;
+    encoding.priority = 'high'; // navegador que não conhece ignora
+    // a resolução escolhida fica; se a rede ou o PC apertar, quem cede é o FPS
+    params.degradationPreference = 'maintain-resolution';
+    await sender.setParameters(params);
+  }).catch((err) => console.warn('Qualidade não aplicada:', err));
+  tuning.set(sender, next);
+}
+
+/// Reaplica o limite: mudou a qualidade, o número de espectadores ou a negociação com alguém.
+function limitScreens(who = peers.values()) {
+  const track = screenStream?.getVideoTracks()[0];
+  if (!track) return;
+  for (const { pc } of who) {
+    for (const sender of pc.getSenders()) if (sender.track === track) limitSender(sender);
+  }
 }
 
 // Vale na hora, sem precisar compartilhar de novo
 async function changeQuality() {
   localStorage.setItem('orbital-quality', $('quality').value);
   if (!screenStream) return;
-  const track = screenStream.getVideoTracks()[0];
-  try { await track.applyConstraints(captureLimits()); } catch (err) { console.warn('Captura não ajustada:', err); }
-  for (const peer of peers.values()) {
-    for (const sender of peer.pc.getSenders()) if (sender.track === track) limitSender(sender);
+  limitScreens();
+  try { await screenStream.getVideoTracks()[0].applyConstraints(captureLimits()); } catch (err) { console.warn('Captura não ajustada:', err); }
+}
+
+// Sem preferência, o Chrome usa VP8 por software, que raramente segura 1080p a 60. Se a placa de
+// vídeo codifica H264 ou VP9, esse formato vai na frente; se não, fica a ordem do navegador.
+let hardware = null; // { mimeType, sdpFmtpLine } do formato que a placa codifica
+async function findHardware() {
+  if (hardware || !navigator.mediaCapabilities?.encodingInfo || !window.RTCRtpSender?.getCapabilities) return;
+  const known = RTCRtpSender.getCapabilities('video')?.codecs || [];
+  for (const mime of ['video/H264', 'video/VP9']) {
+    for (const codec of known.filter((c) => c.mimeType === mime && !/packetization-mode=0/.test(c.sdpFmtpLine))) {
+      try {
+        const info = await navigator.mediaCapabilities.encodingInfo({
+          type: 'webrtc',
+          video: { contentType: [mime, codec.sdpFmtpLine].filter(Boolean).join(';'), width: 1920, height: 1080, framerate: 60, bitrate: BITRATE['1080-60'] },
+        });
+        if (info.supported && info.powerEfficient) { hardware = codec; return; }
+      } catch { /* o navegador não sabe responder: fica a ordem dele */ }
+    }
   }
 }
 
-function addScreenTracks(pc) {
+function preferHardware(pc, sender) {
+  if (!hardware) return;
+  try {
+    const transceiver = pc.getTransceivers().find((t) => t.sender === sender);
+    const rank = (c) => (c.mimeType !== hardware.mimeType ? 2 : c.sdpFmtpLine === hardware.sdpFmtpLine ? 0 : 1);
+    // só muda a ordem: quem não tiver esse formato continua recebendo em outro
+    transceiver.setCodecPreferences([...RTCRtpReceiver.getCapabilities('video').codecs].sort((a, b) => rank(a) - rank(b)));
+  } catch (err) { console.warn('Formato de vídeo não escolhido:', err); }
+}
+
+function addScreenTracks(peer) {
+  peer.startRate = Math.min(6000, Math.round(bitratePerViewer() / 1000));
   for (const t of screenStream.getTracks()) {
-    const sender = pc.addTrack(t, screenStream);
-    if (t.kind === 'video') limitSender(sender);
+    const sender = peer.pc.addTrack(t, screenStream);
+    if (t.kind === 'video') { preferHardware(peer.pc, sender); limitSender(sender); }
   }
 }
 
@@ -470,9 +521,10 @@ function sendSignal(to, data) {
 }
 
 // O WebRTC começa em ~300 kbps e a tela abre borrada (270p) por vários segundos.
-// O Chrome aceita uma banda inicial maior pelo SDP; se a rede não aguentar, ele reduz.
-function withStartBitrate({ type, sdp }) {
-  const hint = 'x-google-start-bitrate=3000';
+// O Chrome aceita uma banda inicial maior pelo SDP; se a rede não aguentar, ele reduz. O máximo
+// daqui é o da maior qualidade: o SDP não muda ao vivo, quem aplica o limite de agora é limitSender.
+function withStartBitrate({ type, sdp }, start) {
+  const hint = `x-google-start-bitrate=${start};x-google-max-bitrate=${BITRATE['1080-60'] / 1000}`;
   const sections = sdp.split(/(?=^m=)/m).map((section) => {
     if (!section.startsWith('m=video')) return section;
     return section.replace(/^a=rtpmap:(\d+) (?:VP8|VP9|H264|AV1)\/90000\r\n/gm, (line, pt) => {
@@ -500,7 +552,8 @@ async function applySignal(from, peer, data) {
         (peer.makingOffer || pc.signalingState !== 'stable');
       peer.ignoreOffer = !peer.polite && offerCollision;
       if (peer.ignoreOffer) return;
-      await pc.setRemoteDescription(withStartBitrate(data.description));
+      await pc.setRemoteDescription(withStartBitrate(data.description, peer.startRate || 3000));
+      limitScreens([peer]); // um ajuste feito no meio da negociação é recusado pelo navegador
       if (data.description.type === 'offer') {
         await pc.setLocalDescription();
         sendSignal(from, { description: pc.localDescription });
@@ -520,6 +573,7 @@ function closePeer(id) {
   peer.pc.close();
   for (const a of [...peer.audios]) dropAudio(peer, a);
   peers.delete(id);
+  limitScreens(); // sobra subida para quem ficou
   refreshStage();
 }
 
@@ -632,7 +686,8 @@ async function toggleShare() {
   let stream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: captureLimits(),
+      // captura sempre no máximo: ao vivo dá para reduzir, mas não passar do que foi capturado
+      video: captureLimits({ height: 1080, fps: 60 }),
       audio: { restrictOwnAudio: true }, // sem devolver as vozes da própria chamada
     });
   } catch (err) {
@@ -641,14 +696,17 @@ async function toggleShare() {
       : 'Não foi possível capturar a tela neste dispositivo.');
     return;
   }
-  if (!inCall()) { for (const t of stream.getTracks()) t.stop(); return; } // saiu enquanto escolhia
-  screenStream = stream;
   const track = stream.getVideoTracks()[0];
   if (track) {
-    track.contentHint = 'motion';
-    track.onended = () => stopShare(); // parou pelo botão do navegador
+    track.contentHint = 'motion'; // jogo e vídeo: fluidez antes de nitidez parada
+    await findHardware();
+    await track.applyConstraints(captureLimits()).catch((err) => console.warn('Captura não ajustada:', err));
   }
-  for (const peer of peers.values()) addScreenTracks(peer.pc);
+  // saiu, abriu outra tela ou parou pelo navegador enquanto escolhia
+  if (!inCall() || screenStream || track?.readyState === 'ended') { for (const t of stream.getTracks()) t.stop(); return; }
+  screenStream = stream;
+  if (track) track.onended = () => stopShare(); // parou pelo botão do navegador
+  for (const peer of peers.values()) addScreenTracks(peer);
   refreshStage();
   broadcastState();
 }

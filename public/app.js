@@ -2,7 +2,7 @@
 
 // Interface do Orbital. Dois modos com a mesma tela:
 // - 'code': sala por código, sem conta e sem histórico;
-// - 'guild': servidor com login, canais e mensagens guardadas.
+// - 'guild': servidores com login, canais e mensagens guardadas. Um servidor aberto por vez.
 
 const $ = (id) => document.getElementById(id);
 const icon = (name) => `<svg class="i"><use href="#i-${name}"/></svg>`;
@@ -15,6 +15,8 @@ let me = null; // chave da minha conta (guild)
 let admin = false;
 let canLogin = false;
 let title = 'Orbital';
+let servers = []; // os meus: { id, name, owner, member }
+let server = null; // o que está aberto (guild)
 let channels = [];
 let people = {}; // chave -> { name, photo, member }
 let online = new Map(); // conta -> conexões abertas (uma por aparelho)
@@ -87,7 +89,10 @@ function deviceName(key, id) {
   return person(key).name + (open.length > 1 && at >= 0 ? ` (${at + 1})` : '');
 }
 
-const isAdmin = (key) => mode === 'guild' && !!people[key]?.admin;
+const current = () => servers.find((s) => s.id === server);
+const isOwner = (key) => mode === 'guild' && current()?.owner === key;
+const isAdmin = (key) => mode === 'guild' && (!!people[key]?.admin || isOwner(key));
+const manager = () => mode === 'guild' && (admin || isOwner(me)); // manda no servidor aberto
 const peerName = (peer) => (mode === 'guild' ? deviceName(peer.key, peer.id) : peer.name);
 
 function avatar(key, { name, photo } = person(key)) {
@@ -204,7 +209,7 @@ function openChannel(id, around) {
   if (view !== null) drafts.set(view, $('chat-input').value);
   const changed = view !== id;
   view = id;
-  store.set('orbital-last', id);
+  store.set(`orbital-last-${server ?? 'code'}`, id);
   if (c.kind === 'voice') joinVoice(id);
   $('top-icon').setAttribute('href', `#i-${c.kind === 'voice' ? 'vol' : 'hash'}`);
   $('top-name').textContent = c.name;
@@ -319,7 +324,7 @@ function renderMembers() {
     const b = button('member', '', () => openPerson(b, key, id));
     b.append(avatar(key), el('span', 'vname', deviceName(key, id)));
     if (id) b.dataset.conn = id;
-    if (isAdmin(key)) { b.classList.add('admin'); b.insertAdjacentHTML('beforeend', icon('crown')); b.title = 'Administra o servidor'; }
+    if (isAdmin(key)) { b.classList.add('admin'); b.insertAdjacentHTML('beforeend', icon('crown')); b.title = isOwner(key) ? 'Dono do servidor' : 'Administra o Orbital'; }
     if (on) b.firstChild.classList.add('on');
     else b.classList.add('away');
     return b;
@@ -332,7 +337,7 @@ function renderMembers() {
     const byName = (a, b) => person(a).name.localeCompare(person(b).name);
     const all = Object.keys(people).filter((k) => people[k].member || online.has(k)).sort(byName);
     const here = (list) => list.flatMap((k) => (online.get(k) || []).map((id) => row(k, String(id), true)));
-    section('Administradores', here(all.filter(isAdmin)));
+    section('Donos e administradores', here(all.filter(isAdmin)));
     section('Online', here(all.filter((k) => !isAdmin(k))));
     section('Offline', all.filter((k) => !online.has(k)).map((k) => row(k, null, false)));
   }
@@ -376,11 +381,14 @@ function openPerson(anchor, key, id) {
     nodes.push(el('p', 'hint', 'O volume aparece aqui quando vocês estão na mesma chamada.'));
   }
   if (isAdmin(key)) head.insertAdjacentHTML('beforeend', icon('crown'));
-  if (admin && calling) {
+  if (manager() && calling) {
     nodes.push(sureButton('btn', 'Tirar da chamada', 'Tirar mesmo?', () => { send({ type: 'kick', conn: id }); closePopover(); }));
   }
-  if (admin && people[key]?.member && !isAdmin(key)) {
-    nodes.push(sureButton('btn', 'Tirar do servidor', 'Tirar do servidor mesmo?', () => { send({ type: 'expel', key }); closePopover(); }));
+  if (manager() && people[key]?.member && !isAdmin(key)) {
+    nodes.push(sureButton('btn', 'Expulsar deste servidor', 'Expulsar mesmo?', () => { ask('server-kick', { key }); closePopover(); }));
+  }
+  if (admin && /^u\d+$/.test(key) && !people[key]?.admin) {
+    nodes.push(sureButton('btn', 'Tirar o acesso ao Orbital', 'Tirar o acesso mesmo?', () => { send({ type: 'expel', key }); closePopover(); }));
   }
   popover(anchor, ...nodes);
 }
@@ -466,12 +474,14 @@ async function sendFiles(files) {
   const direct = [];
   for (const file of files) {
     if (mode !== 'guild' || !file.type.startsWith('image/')) { direct.push(file); continue; }
-    const to = view;
+    const [to, from] = [view, server];
     try {
       const gif = file.type === 'image/gif' && file.size <= 1024 ** 2;
       let blob = gif ? file : await shrink(file, 1600, false);
       if (blob.size > 1024 ** 2) blob = await shrink(file, 1100, false, 'image/webp', 0.7);
-      send({ type: 'post', channel: to, text: '', image: await upload(blob) });
+      const image = await upload(blob);
+      if (server !== from) toast(`"${file.name}" não foi enviado: você trocou de servidor.`);
+      else send({ type: 'post', channel: to, text: '', image });
     } catch {
       toast(`Não consegui enviar "${file.name}".`);
     }
@@ -577,7 +587,7 @@ function messageRow(m, prev) {
     reply.title = 'Responder';
     reply.innerHTML = icon('reply');
     tools.append(reply);
-    if (m.author === me || admin) {
+    if (m.author === me || manager()) {
       const del = button('ibtn', '', () => {
         // o segundo clique confirma
         if (del.classList.contains('sure')) send({ type: 'delete', id: m.id });
@@ -641,6 +651,7 @@ async function loadFeed(f, around) {
   f.busy = true;
   try {
     const list = await api(`/api/channels/${f.id}/messages${around ? `?around=${around}` : ''}`);
+    if (feeds.get(f.id) !== f) return; // troquei de servidor enquanto carregava
     // cartões da chamada (arquivos oferecidos) só existem aqui: ficam no fim
     const cards = [...f.el.querySelectorAll('.msg')].filter((n) => n._m.card);
     f.el.replaceChildren(rows(list), ...cards);
@@ -655,7 +666,7 @@ async function loadFeed(f, around) {
     if (target) { target.scrollIntoView({ block: 'center' }); target.classList.add('found'); setTimeout(() => target.classList.remove('found'), 2500); }
     else toEnd(f);
   } catch {
-    toast('Não consegui carregar as mensagens. Tente abrir o canal de novo.');
+    if (feeds.get(f.id) === f) toast('Não consegui carregar as mensagens. Tente abrir o canal de novo.');
   } finally {
     f.busy = false;
   }
@@ -673,6 +684,7 @@ async function loadOlder(f) {
   f.busy = true;
   try {
     const list = await api(`/api/channels/${f.id}/messages?before=${f.oldest}`);
+    if (feeds.get(f.id) !== f) return;
     f.more = list.length >= 60;
     if (list.length) {
       f.oldest = list[0].id;
@@ -759,9 +771,10 @@ async function search() {
   const q = $('search').value.trim();
   const box = $('results');
   if (q.length < 2) { box.hidden = true; return; }
+  const from = server;
   let list;
-  try { list = await api(`/api/search?q=${encodeURIComponent(q)}`); } catch { toast('A busca falhou. Tente de novo.'); return; }
-  if (q !== $('search').value.trim()) return;
+  try { list = await api(`/api/search?server=${from}&q=${encodeURIComponent(q)}`); } catch { toast('A busca falhou. Tente de novo.'); return; }
+  if (q !== $('search').value.trim() || from !== server) return;
   const nodes = [el('h3', '', list.length ? `${list.length}${list.length === 50 ? '+' : ''} resultados` : 'Nada encontrado')];
   for (const m of list) {
     const hit = button('hit', '', () => openChannel(m.channel, m.id));
@@ -774,11 +787,13 @@ async function search() {
   box.hidden = false;
 }
 
+let repaint = null; // redesenha a janela aberta quando canais ou pessoas mudam
 function dialog(...content) {
   const dlg = $('dlg');
   closePopover();
   stopMicTest();
   dlg.className = 'dlg';
+  repaint = null;
   dlg.replaceChildren(...content);
   if (!dlg.open) dlg.showModal();
 }
@@ -848,11 +863,178 @@ async function openAccess() {
       for (const r of data.requests) nodes.push(line(r.email, r.name, act('btn small primary', 'Liberar', r.email, false), act('btn small', 'Recusar', r.email, true)));
     }
     nodes.push(el('h3', '', 'Liberados'));
-    for (const m of data.members) nodes.push(line(m.email, m.admin ? 'Administra o servidor' : m.joined ? m.name : 'Ainda não entrou', ...(m.admin ? [] : [remove(m.email)])));
+    for (const m of data.members) nodes.push(line(m.email, m.admin ? 'Administra o Orbital' : m.joined ? m.name : 'Ainda não entrou', ...(m.admin ? [] : [remove(m.email)])));
     nodes.push(button('btn', 'Fechar', () => $('dlg').close()));
     dialog(...nodes);
   };
   try { paint(await api('/api/members')); } catch { toast('Não consegui abrir a lista.'); }
+}
+
+// ---------- Servidores ----------
+/// Pedido sobre o servidor aberto; o id vai junto para nunca valer em outro.
+const ask = (type, more) => send({ type, server, ...more });
+
+function renderRail() {
+  $('rail-servers').replaceChildren(...servers.map((s) => {
+    const b = button('rail-item', '', () => switchServer(s.id));
+    if (s.id === 1) b.append(Object.assign(new Image(), { src: '/logo.png', alt: '' }));
+    else b.append(el('span', '', s.name.split(/\s+/).slice(0, 2).map((w) => [...w][0] || '').join('').toUpperCase()));
+    b.title = s.member ? s.name : `${s.name} (você não faz parte; vê por administrar o Orbital)`;
+    b.setAttribute('aria-label', b.title);
+    b.classList.toggle('active', s.id === server);
+    b.classList.toggle('foreign', !s.member);
+    if (s.id === server) b.setAttribute('aria-current', 'true');
+    return b;
+  }));
+}
+
+/// A chamada é de um servidor só: quem está nela confirma antes de sair.
+function leavingCall(what, act) {
+  if (voiceChannel === null) { act(); return; }
+  dialog(el('h2', '', 'Sair da chamada?'), el('p', 'hint', `${what} encerra a sua voz e a sua tela em ${channel(voiceChannel)?.name || 'outro canal'}.`),
+    button('btn primary', 'Continuar', () => { $('dlg').close(); act(); }), button('btn', 'Ficar na chamada', () => $('dlg').close()));
+}
+
+function switchServer(id) {
+  if (id === server) { drawer(null); const f = feeds.get(view); if (f) toEnd(f); return; }
+  leavingCall('Trocar de servidor', () => send({ type: 'server-switch', id }));
+}
+
+/// Formulário de um campo só, usado nas janelas de servidor.
+function askForm(label, placeholder, action, act, value = '') {
+  const form = el('form', 'access-form');
+  const input = el('input', 'field');
+  Object.assign(input, { placeholder, value, maxLength: 40, required: true });
+  input.setAttribute('aria-label', label);
+  form.append(el('h3', '', label), input, el('button', 'btn primary', action));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (text) act(text);
+  };
+  return form;
+}
+
+function openAddServer() {
+  const go = (msg) => { $('dlg').close(); leavingCall('Ir para outro servidor', () => { if (!send(msg)) toast('Sem conexão. Tente de novo.'); }); };
+  dialog(el('h2', '', 'Adicionar servidor'),
+    askForm('Criar um servidor', 'Nome do servidor', 'Criar', (nome) => go({ type: 'server-create', nome })),
+    askForm('Entrar com um convite', 'Código que te passaram', 'Entrar', (convite) => go({ type: 'server-join', convite })),
+    button('btn', 'Fechar', () => $('dlg').close()));
+  $('dlg').querySelector('input').focus();
+}
+
+function openServerMenu() {
+  const s = current();
+  if (!s) return;
+  const item = (text, act) => button('btn', text, () => { closePopover(); act(); });
+  const head = el('div', 'pop-head');
+  head.append(el('b', '', s.name));
+  const nodes = [head, item('Convidar pessoas', () => ask('server-invite')), item('Membros', openServerMembers)];
+  if (manager()) {
+    nodes.push(item('Canais', openChannels), item('Renomear', () => {
+      dialog(el('h2', '', 'Renomear servidor'), askForm('Nome do servidor', s.name, 'Salvar', (nome) => { ask('server-rename', { nome }); $('dlg').close(); }, s.name));
+      $('dlg').querySelector('input').select();
+    }));
+  }
+  if (admin) nodes.push(item('Pessoas e acessos', openAccess));
+  if (s.member) nodes.push(sureButton('btn', 'Sair do servidor', 'Sair mesmo?', () => { closePopover(); ask('server-leave'); }));
+  if (manager()) nodes.push(item('Excluir servidor', () => openDeleteServer(s)));
+  popover($('server-head'), ...nodes);
+}
+
+/// Apaga tudo e não volta: pede o nome em vez de um segundo clique.
+function openDeleteServer(s) {
+  dialog(el('h2', '', `Excluir ${s.name}?`), el('p', 'hint', 'Os canais e todas as mensagens somem para todo mundo, e não dá para desfazer.'),
+    askForm(`Escreva "${s.name}" para confirmar`, s.name, 'Excluir para sempre', (text) => {
+      if (text !== s.name) { toast('O nome não confere.'); return; }
+      send({ type: 'server-delete', server: s.id });
+      $('dlg').close();
+    }));
+  $('dlg').querySelector('.primary').className = 'btn danger';
+}
+
+function openServerMembers() {
+  const paint = () => {
+    const keys = Object.keys(people).filter((k) => people[k].member).sort((a, b) => person(a).name.localeCompare(person(b).name));
+    const lines = keys.map((key) => {
+      const row = el('div', 'access');
+      const text = el('span', 'vname');
+      text.append(el('b', '', person(key).name), el('span', '', isOwner(key) ? 'Dono do servidor' : people[key].admin ? 'Administra o Orbital' : online.has(key) ? 'Online' : 'Offline'));
+      row.append(avatar(key), text);
+      if (manager() && !isAdmin(key)) row.append(sureButton('btn small', 'Expulsar', 'Expulsar mesmo?', () => ask('server-kick', { key })));
+      return row;
+    });
+    dialog(el('h2', '', `Membros — ${lines.length}`), ...lines, button('btn', 'Fechar', () => $('dlg').close()));
+    repaint = paint;
+  };
+  paint();
+}
+
+function openChannels() {
+  const kind = el('select', 'field');
+  kind.append(new Option('Texto', 'text'), new Option('Voz', 'voice'));
+  kind.setAttribute('aria-label', 'Tipo do canal');
+  const form = askForm('Criar canal', 'Nome do canal', 'Criar', (nome) => {
+    if (ask('channel-create', { nome, kind: kind.value })) form.querySelector('input').value = '';
+  });
+  form.querySelector('input').after(kind);
+  const paint = () => {
+    const texts = channels.filter((c) => c.kind === 'text').length;
+    const lines = channels.map((c) => {
+      const row = el('div', 'access');
+      row.innerHTML = icon(c.kind === 'voice' ? 'vol' : 'hash');
+      row.append(el('span', 'vname', c.name));
+      if (c.kind === 'voice' || texts > 1) row.append(sureButton('btn small', 'Apagar', 'Apagar com as mensagens?', () => ask('channel-delete', { id: c.id })));
+      return row;
+    });
+    dialog(el('h2', '', 'Canais'), form, el('h3', '', 'Canais do servidor'), ...lines, button('btn', 'Fechar', () => $('dlg').close()));
+    repaint = paint;
+    form.querySelector('input').focus();
+  };
+  paint();
+}
+
+function openInvite(code) {
+  const field = el('input', 'field');
+  Object.assign(field, { value: code, readOnly: true });
+  field.setAttribute('aria-label', 'Código do convite');
+  field.onclick = () => field.select();
+  const nodes = [el('h2', '', `Convite para ${title}`), field,
+    el('p', 'hint', 'Quem já entra no Orbital usa este código no botão + da barra de servidores.'),
+    button('btn primary', 'Copiar convite', async () => {
+      try { await navigator.clipboard.writeText(code); toast('Convite copiado.', 2500); } catch { field.select(); toast('Não consegui copiar. Copie o código selecionado.'); }
+    })];
+  if (manager()) nodes.push(sureButton('btn', 'Trocar o código', 'O código atual para de valer. Trocar?', () => ask('server-invite', { trocar: true })));
+  nodes.push(button('btn', 'Fechar', () => $('dlg').close()));
+  dialog(...nodes);
+}
+
+/// Limpa da tela o que era do servidor anterior.
+function clearServer() {
+  if (view !== null) drafts.set(view, $('chat-input').value);
+  if (voiceChannel !== null) {
+    voiceChannel = null; // antes do endCall, para ele não mandar estado ao servidor novo
+    endCall();
+    chime(false);
+  }
+  for (const f of feeds.values()) f.el.remove();
+  feeds.clear();
+  view = null;
+  online = new Map();
+  voiceRoster = {};
+  $('search').value = '';
+  $('results').hidden = true;
+  setReply(null);
+  closePopover();
+  if ($('dlg').open && !$('dlg').classList.contains('settings')) $('dlg').close();
+}
+
+/// Abre o canal de texto onde a pessoa parou neste servidor, ou o mais movimentado.
+function openSomeChannel() {
+  const texts = channels.filter((c) => c.kind === 'text');
+  const last = store.get(`orbital-last-${server}`, store.get('orbital-last', null));
+  openChannel((texts.find((c) => c.id === last) || texts.reduce((a, b) => ((b.last || 0) > (a.last || 0) ? b : a))).id);
 }
 
 // ---------- Conexão ----------
@@ -872,7 +1054,7 @@ function connect() {
   ws = new WebSocket(window.__TAURI__
     ? localStorage.getItem('orbital-server') || 'ws://localhost:3000'
     : `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}`);
-  ws.onopen = () => send(mode === 'guild' ? { type: 'enter' } : { type: 'join', name: myName, room: myRoom });
+  ws.onopen = () => send(mode === 'guild' ? { type: 'enter', server: server ?? store.get('orbital-guild', null) } : { type: 'join', name: myName, room: myRoom });
   ws.onmessage = (event) => { const msg = JSON.parse(event.data); handlers[msg.type]?.(msg); };
   ws.onclose = async () => {
     if ($('app').hidden) {
@@ -894,8 +1076,11 @@ function connect() {
 function openApp() {
   $('join-screen').hidden = true;
   $('app').hidden = false;
+  $('app').classList.toggle('code', mode === 'code');
   $('server-name').textContent = title;
   $('rail-home').title = title;
+  $('rail-home').hidden = mode === 'guild';
+  $('rail-servers').hidden = $('rail-add').hidden = mode !== 'guild';
   $('conn-status').textContent = 'online';
   $('search-box').hidden = mode !== 'guild';
   paintMe();
@@ -936,33 +1121,56 @@ const handlers = {
   signal(msg) { handleSignal(msg.from, msg.data); },
   chat(msg) { addMessage(TEXT, { author: msg.from, ts: msg.at, text: msg.text, name: msg.name, photo: person(msg.from).photo }); },
 
-  // servidor com login
+  // servidores com login: chega ao entrar e a cada troca de servidor
   welcome(msg) {
-    ({ me, admin, title, channels, people } = msg);
+    const back = !$('app').hidden;
+    const same = server === msg.server;
+    if (back && !same) clearServer();
+    ({ me, admin, server, servers, channels, people } = msg);
+    title = current()?.name || 'Orbital';
     myId = msg.conn;
-    if (!seen) { // primeira visita: o histórico importado não conta como novidade
-      seen = Object.fromEntries(channels.map((c) => [c.id, c.last || 0]));
+    store.set('orbital-guild', server);
+    // primeira visita ao servidor: o histórico que já estava lá não conta como novidade
+    const visited = store.get('orbital-visited', seen ? [1] : []);
+    seen ||= {};
+    if (!visited.includes(server)) {
+      for (const c of channels) seen[c.id] = c.last || 0;
       store.set('orbital-seen', seen);
+      store.set('orbital-visited', [...visited, server]);
     }
     if (!folded) { // categorias sem nenhuma mensagem começam fechadas
       const calls = channels.find((c) => c.kind === 'voice')?.category; // a voz fica sempre à mão
       const alive = new Set([calls, ...channels.filter((c) => c.last).map((c) => c.category)]);
       folded = [...new Set(channels.map((c) => c.category))].filter((c) => !alive.has(c));
     }
-    const back = !$('app').hidden;
     openApp();
-    if (back) {
+    renderRail();
+    if (back && same) { // a conexão caiu e voltou
       for (const f of feeds.values()) f.loaded = false;
+      if (voiceChannel !== null && !channel(voiceChannel)) lostCall();
       if (voiceChannel !== null) send({ type: 'voice', channel: voiceChannel });
-      showFeed(view);
-      callChanged();
+      if (channel(view)) { showFeed(view); callChanged(); } else openSomeChannel();
       return;
     }
-    const texts = channels.filter((c) => c.kind === 'text');
-    const last = texts.find((c) => c.id === store.get('orbital-last', null));
-    const busiest = texts.reduce((a, b) => ((b.last || 0) > (a.last || 0) ? b : a));
-    openChannel((last || busiest).id);
+    openSomeChannel();
   },
+  servers(msg) {
+    servers = msg.servers;
+    title = current()?.name || title;
+    $('server-name').textContent = title;
+    renderRail();
+    callChanged();
+    repaint?.();
+  },
+  channels(msg) {
+    channels = msg.channels;
+    for (const [id, f] of feeds) if (!channel(id)) { f.el.remove(); feeds.delete(id); }
+    if (voiceChannel !== null && !channel(voiceChannel)) lostCall();
+    if (!channel(view)) { view = null; openSomeChannel(); } else callChanged();
+    repaint?.();
+  },
+  'server-invite'(msg) { if (msg.server === server) openInvite(msg.convite); },
+  'server-error'(msg) { toast(msg.text); },
   roster(msg) {
     online = new Map(Object.entries(msg.online));
     voiceRoster = msg.voice;
@@ -973,6 +1181,7 @@ const handlers = {
     people[msg.key] = msg;
     if (msg.key === me) paintMe();
     callChanged();
+    repaint?.();
   },
   kicked({ by }) {
     hangUp();
@@ -981,6 +1190,7 @@ const handlers = {
   'person-left'(msg) {
     if (people[msg.key]) people[msg.key].member = false;
     callChanged();
+    repaint?.();
   },
   message({ message: m }) {
     const c = channel(m.channel);
@@ -992,6 +1202,12 @@ const handlers = {
   },
   deleted(msg) { removeMessage(msg.channel, msg.id); },
 };
+
+/// O canal de voz em que eu estava foi apagado.
+function lostCall() {
+  hangUp();
+  toast('O canal de voz foi apagado.');
+}
 
 function leave() {
   closePopover();
@@ -1007,7 +1223,7 @@ async function logout() {
 
 // ---------- Ligações da interface ----------
 function drawer(which) {
-  $('sidebar').classList.toggle('open', which === 'sidebar');
+  for (const id of ['sidebar', 'rail']) $(id).classList.toggle('open', which === 'sidebar');
   $('members').classList.toggle('open', which === 'members');
   $('shade').hidden = !which;
 }
@@ -1033,9 +1249,10 @@ $('voice-where').onclick = () => { if (mode === 'guild') openChannel(voiceChanne
 $('quality').onchange = changeQuality;
 $('btn-me').onclick = () => openProfile($('btn-me'));
 $('btn-gear').onclick = () => openSettings();
-$('server-head').onclick = () => (mode === 'code' ? copyRoom() : admin ? openAccess() : openJump());
+$('server-head').onclick = () => (mode === 'code' ? copyRoom() : openServerMenu());
 $('rail-home').onclick = () => { const f = feeds.get(view); if (f) toEnd(f); };
 $('rail-jump').onclick = openJump;
+$('rail-add').onclick = openAddServer;
 $('btn-menu').onclick = () => drawer('sidebar');
 $('shade').onclick = () => drawer(null);
 $('btn-members').onclick = () => {
@@ -1060,7 +1277,7 @@ $('chat-input').addEventListener('keydown', (e) => {
 $('chat-input').addEventListener('paste', (e) => {
   if (e.clipboardData.files.length) { e.preventDefault(); sendFiles([...e.clipboardData.files]); }
 });
-$('dlg').addEventListener('close', () => { stopMicTest(); $('dlg').replaceChildren(); });
+$('dlg').addEventListener('close', () => { if ($('dlg').open) return; repaint = null; stopMicTest(); $('dlg').replaceChildren(); });
 if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', fillDevices);
 $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) $('dlg').close(); });
 document.addEventListener('pointerdown', (e) => {

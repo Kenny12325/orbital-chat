@@ -80,7 +80,10 @@ h3, .category { font-size: 12px; font-weight: 700; letter-spacing: .02em; color:
 .rail-item::before { content: ""; position: absolute; left: -12px; width: 4px; height: 0; border-radius: 0 4px 4px 0; background: var(--text); transition: height .15s; }
 .rail-item:hover::before { height: 20px; }
 .rail-item.active::before { height: 40px; }
-.rail-sep { width: 32px; height: 2px; background: var(--active); }
+.rail-item { flex: none; font-weight: 650; }
+.rail-item.foreign:not(.active) { opacity: .5; }
+.rail-servers { width: 100%; flex: 0 1 auto; min-height: 48px; display: flex; flex-direction: column; align-items: center; gap: 8px; overflow-y: auto; scrollbar-width: none; }
+.rail-sep { flex: none; width: 32px; height: 2px; background: var(--active); }
 
 .sidebar { width: 240px; flex: none; display: flex; flex-direction: column; background: var(--side); border-radius: 8px 0 0 0; overflow: hidden; }
 .server-head, .topbar { height: 48px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); }
@@ -319,7 +322,9 @@ select.field option { background: var(--side); color: var(--text); }
   .watching .chat { flex: 0 0 34%; border-left: 0; }
 }
 @media (max-width: 900px) {
-  .rail { display: none; }
+  .code .rail { display: none; }
+  .rail { width: 60px; }
+  .rail-item::before { left: -6px; }
   .sidebar { width: 210px; border-radius: 0; }
   .members, .results { position: fixed; inset: 0 0 0 auto; z-index: 20; }
   .members:not(.open) { display: none; }
@@ -330,6 +335,10 @@ select.field option { background: var(--side); color: var(--text); }
   .only-small { display: grid; }
   .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 20; width: min(300px, 84vw); transform: translateX(-100%); visibility: hidden; transition: transform .18s, visibility .18s; }
   .sidebar.open { transform: none; visibility: visible; }
+  .app:not(.code) .sidebar { left: 60px; width: min(280px, calc(84vw - 60px)); }
+  .app:not(.code) .sidebar:not(.open) { transform: translateX(calc(-100% - 60px)); }
+  .rail { position: fixed; inset: 0 auto 0 0; z-index: 21; background: var(--rail); transform: translateX(-100%); visibility: hidden; transition: transform .18s, visibility .18s; }
+  .rail.open { transform: none; visibility: visible; }
   .channel, .voice-user { height: 40px; }
   .msg { padding-right: 16px; }
   .composer { margin: 0 12px 12px; }

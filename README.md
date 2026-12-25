@@ -2,7 +2,7 @@
 
 **No ar:** https://orbital.178-105-150-139.sslip.io
 
-Protótipo web estilo Discord, feito para testar com amigos: **chat de texto, chamada de voz e compartilhamento de tela** pedindo **1920×1080 a 60 FPS** (mínimo aceitável 1280×720). Sem contas, sem banco de dados: você entra com um nome e um código de sala combinado com os amigos.
+Protótipo web estilo Discord, feito para testar com amigos: **chat de texto, chamada de voz e compartilhamento de tela** pedindo **1920×1080 a 60 FPS** (mínimo aceitável 1280×720). Sem contas, sem banco de dados: você entra com um nome e um código de sala combinado com os amigos. Na versão Rust há também [servidores com login](#servidores-com-login-opcional-só-na-versão-rust), com canais e histórico.
 
 ## Como rodar localmente
 
@@ -65,7 +65,7 @@ Publique o projeto em uma hospedagem Node com HTTPS automático, por exemplo Ren
 
 - **Servidor** (`server.js`): serve a página e faz a sinalização WebSocket (quem entra, chat, troca de ofertas WebRTC). Não grava nada.
 - **Voz e tela**: WebRTC **em malha** — cada participante conecta direto com todos os outros. O áudio da tela/aba vai junto quando o navegador oferece essa opção na janela de compartilhamento (Chrome/Edge no PC).
-- **Tela**: o cliente pede 1920×1080 a 60 FPS, com teto de 8 Mbps por espectador e prioridade para fluidez. A resolução/FPS reais dependem do monitor de quem compartilha, do navegador e da internet dos dois lados; o navegador pode reduzir sozinho se a conexão apertar.
+- **Tela**: o cliente pede 1920×1080 a 60 FPS; veja [Qualidade da tela](#qualidade-da-tela).
 
 ## Limitações conhecidas
 
@@ -74,7 +74,29 @@ Publique o projeto em uma hospedagem Node com HTTPS automático, por exemplo Ren
 - **Sem contas nem histórico:** fechou a aba, saiu da sala; mensagens não ficam salvas. Qualquer pessoa com o código entra na sala, então use códigos difíceis de adivinhar.
 - **Celular:** dá para entrar, conversar e assistir tela compartilhada. Compartilhar a tela **do celular** pelo navegador geralmente não é suportado; compartilhe pelo PC.
 
-## Conferir resolução e FPS da tela
+## Qualidade da tela
+
+| Opção | Teto por espectador |
+|---|---|
+| 720p 30 | 2,5 Mbps |
+| 720p 60 | 4 Mbps |
+| 1080p 30 | 5 Mbps |
+| 1080p 60 | 12 Mbps |
+
+- **Subida dividida:** na malha, cada espectador recebe uma cópia. O Orbital reparte cerca de 14 Mbps entre eles, sem
+  descer de um terço do teto. Em 1080p 60: 12 Mbps para um, 7 para dois, 4,7 para três e 4 para cada um de quatro em
+  diante (com cinco, são 20 Mbps de subida). Se a sua internet não chega lá, escolha 720p.
+- **Muda ao vivo:** a captura é feita sempre em 1080p 60 e reduzida para a opção escolhida, então dá para subir ou descer
+  sem compartilhar de novo.
+- **Quando aperta, cede o FPS**, e a resolução fica.
+- **Placa de vídeo:** se o navegador diz que a placa codifica H264 ou VP9, esse formato vai na frente. Sem isso, o Chrome
+  usa VP8 pelo processador, uma causa comum de a tela não segurar 60 FPS enquanto se joga. Deixe a aceleração de hardware ligada.
+- **Sem simulcast, de propósito:** ele serve para um servidor de mídia escolher a camada de cada um. Na malha cada espectador
+  já tem uma conexão que se adapta sozinha, e as camadas extras só gastariam processador e subida.
+- **Retransmissor:** o `--max-bps` do coturn é em **bytes** por segundo e por conexão (20000000 = 160 Mbps). O `--total-quota`
+  é de 400, mas as portas 49160–49400 só comportam 241 conexões; para passar disso, aumente a faixa e libere no firewall.
+
+### Conferir resolução e FPS
 
 - Com mais de uma tela aberta, clique numa delas para ampliar e de novo para voltar à grade.
 - Na barra abaixo de cada tela aparecem a resolução e o FPS recebidos (ex.: `1920×1080 · 60 FPS`).
@@ -85,7 +107,9 @@ Publique o projeto em uma hospedagem Node com HTTPS automático, por exemplo Ren
 
 ```
 server.js          servidor HTTP + sinalização WebSocket (Node)
-src/main.rs        o mesmo servidor em Rust
+src/main.rs        o mesmo servidor em Rust, mais os servidores com login
+src/db.rs          banco SQLite: membros, servidores, canais e mensagens
+src/auth.rs        login com Google e sessão
 Dockerfile         imagem mínima do servidor Rust
 docker-compose.yml publicação com HTTPS (Traefik/Coolify)
 public/index.html  página
@@ -94,7 +118,7 @@ public/app.js      cliente: chat, voz, tela, WebRTC
 package.json       dependência única do servidor Node: ws
 ```
 
-## Servidor com login (opcional, só na versão Rust)
+## Servidores com login (opcional, só na versão Rust)
 
 Além da sala por código, o servidor pode ter canais e histórico guardados, com entrada só pela conta
 Google de quem foi liberado.
@@ -102,12 +126,34 @@ Google de quem foi liberado.
 1. No Google Cloud, crie um cliente OAuth do tipo "Aplicativo da Web" com o retorno
    `https://SEU_DOMINIO/auth/callback`.
 2. No `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ORBITAL_ADMIN` (e-mail de quem administra) e
-   `ORBITAL_NOME` (nome do servidor).
+   `ORBITAL_NOME` (nome do primeiro servidor, usado só quando ele é criado; depois, renomeie pelo menu).
 3. `mkdir dados && chown 65534 dados`, e suba o contêiner. Os outros e-mails são liberados na própria
    tela, em "Pessoas e acessos".
 
 O segredo do Google e os tokens ficam só no servidor; o navegador recebe um cookie `HttpOnly` de sessão,
 e o banco guarda apenas o hash dele. Tirar alguém encerra as sessões da pessoa na hora.
+
+### Vários servidores
+
+Quem foi liberado entra no primeiro servidor e pode criar outros no **+** da barra da esquerda, ou entrar em um com o
+código de convite. O convite só vale para quem já tem acesso ao Orbital. Clicar no nome do servidor abre o menu dele.
+
+| Quem | Pode |
+|---|---|
+| Membro | conversar, ver membros, copiar o convite e sair |
+| Dono (quem criou) | também renomear, trocar o convite, criar e apagar canais, apagar mensagens, tirar da chamada, expulsar e excluir |
+| `ORBITAL_ADMIN` | tudo isso em qualquer servidor (os que não são dele aparecem apagados na barra) e liberar ou tirar pessoas |
+
+- Cada aba fica em um servidor por vez: mensagens, voz e lista de online são só dele. Trocar encerra a chamada (a tela
+  pergunta antes), e quem está com outro servidor aberto aparece offline neste.
+- Expulsar troca o convite, para o código antigo não servir de volta.
+- Quando o dono sai, vira dono quem entrou primeiro. Se ele está sozinho, precisa excluir o servidor.
+- Quem fica sem nenhum servidor ganha um "Meu servidor".
+- Todo servidor mantém pelo menos um canal de texto.
+
+Bancos de antes dos vários servidores são convertidos ao abrir: os canais e membros que já existiam vão para o primeiro
+servidor. Copie `dados/orbital.db` antes de atualizar: a versão anterior do programa até abre o banco
+convertido, mas mostra os canais de todos os servidores juntos, para todo mundo.
 
 ## App desktop Tauri (`src-tauri/`)
 
