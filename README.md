@@ -1,5 +1,7 @@
 # Orbital Chat — protótipo
 
+**No ar:** https://orbital.178-105-150-139.sslip.io
+
 Protótipo web estilo Discord, feito para testar com amigos: **chat de texto, chamada de voz e compartilhamento de tela** pedindo **1920×1080 a 60 FPS** (mínimo aceitável 1280×720). Sem contas, sem banco de dados: você entra com um nome e um código de sala combinado com os amigos.
 
 ## Como rodar localmente
