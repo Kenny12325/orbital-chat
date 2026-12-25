@@ -23,7 +23,7 @@ use axum::{
         DefaultBodyLimit, FromRequestParts, Path, Query, State,
     },
     http::{
-        header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, LOCATION, ORIGIN, REFERRER_POLICY, SET_COOKIE, X_CONTENT_TYPE_OPTIONS},
+        header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, LOCATION, ORIGIN, REFERRER_POLICY, SET_COOKIE, X_CONTENT_TYPE_OPTIONS},
         request::Parts,
         HeaderMap, StatusCode,
     },
@@ -636,6 +636,14 @@ async fn download() -> Response {
     }
 }
 
+/// App do Android (APK), lido só na hora do download.
+async fn download_apk() -> Response {
+    match std::fs::read("/baixar/OrbitalChat.apk") {
+        Ok(apk) => ([(CONTENT_TYPE, "application/vnd.android.package-archive"), (CONTENT_DISPOSITION, "attachment; filename=\"OrbitalChat.apk\"")], apk).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let var = |k: &str, default: &str| std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or(default.into());
@@ -656,6 +664,7 @@ async fn main() {
         .route("/call.js", js(include_str!("../public/call.js")))
         .route("/styles.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../public/styles.css")) }))
         .route("/baixar/OrbitalChat.exe", get(download))
+        .route("/baixar/OrbitalChat.apk", get(download_apk))
         .route("/privacidade", get(privacy))
         .route("/auth/google", get(login))
         .route("/auth/callback", get(callback))
