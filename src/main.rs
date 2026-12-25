@@ -434,6 +434,17 @@ fn notice(status: StatusCode, title: &str, text: &str) -> Response {
     (status, [(CONTENT_SECURITY_POLICY, CSP)], Html(page)).into_response()
 }
 
+async fn privacy() -> Response {
+    notice(
+        StatusCode::OK,
+        "Privacidade",
+        "Ao entrar com o Google, o Orbital recebe só seu nome, seu e-mail e o identificador da conta, usados para \
+         reconhecer você. Ficam guardados neste servidor, junto com as mensagens e imagens que você envia, visíveis \
+         apenas para as pessoas liberadas. Voz, tela e arquivos vão direto entre os participantes e não são gravados. \
+         Nada é vendido, usado em anúncios nem repassado. Para apagar seus dados, peça a quem administra o servidor.",
+    )
+}
+
 async fn callback(State(app): State<Shared>, headers: HeaderMap, Query(q): Query<Callback>) -> Response {
     let fail = || notice(StatusCode::BAD_REQUEST, "Login não concluído", "Volte e tente entrar com o Google de novo.");
     let (Some(code), Some(state)) = (q.code, q.state) else { return fail() };
@@ -612,6 +623,7 @@ async fn main() {
         .route("/call.js", js(include_str!("../public/call.js")))
         .route("/styles.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../public/styles.css")) }))
         .route("/baixar/OrbitalChat.exe", get(download))
+        .route("/privacidade", get(privacy))
         .route("/auth/google", get(login))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
