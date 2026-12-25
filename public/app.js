@@ -883,6 +883,7 @@ const handlers = {
     const back = myId !== null;
     closePeers();
     myId = msg.id;
+    relay = msg.relay || null;
     if (mode === 'code') {
       title = msg.room;
       channels = [{ id: TEXT, category: 'Texto', name: 'geral', kind: 'text' }, { id: VOICE, category: 'Voz', name: 'Órbita', kind: 'voice' }];

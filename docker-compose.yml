@@ -17,6 +17,8 @@ services:
       ORBITAL_NOME: "${ORBITAL_NOME:-Orbital}"
       ORBITAL_URL: "https://${ORBITAL_DOMINIO}"
       ORBITAL_ADMIN: "${ORBITAL_ADMIN:-}" # e-mail do Google de quem administra
+      ORBITAL_RELE_IP: "${ORBITAL_RELE_IP:-}"
+      ORBITAL_RELE_SEGREDO: "${ORBITAL_RELE_SEGREDO:-}"
       # sem estes dois, só existe a sala por código
       GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
       GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
@@ -34,5 +36,48 @@ services:
       - "traefik.http.routers.orbital-http.entrypoints=http"
       - "traefik.http.routers.orbital-http.middlewares=orbital-https"
       - "traefik.http.middlewares.orbital-https.redirectscheme.scheme=https"
+  # Retransmissor para quem não consegue conexão direta (redes só IPv4, CGNAT). Liga com COMPOSE_PROFILES=rele,
+  # ORBITAL_RELE_IP e ORBITAL_RELE_SEGREDO no .env. O conteúdo passa cifrado; ele não consegue ver nem ouvir.
+  rele:
+    image: coturn/coturn:4-alpine
+    container_name: orbital-rele
+    profiles: [rele]
+    restart: unless-stopped
+    network_mode: host
+    user: "65534:65534"
+    read_only: true
+    tmpfs: ["/var/lib/coturn:uid=65534", "/var/tmp:uid=65534"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    logging: {driver: json-file, options: {max-size: 1m, max-file: "2"}}
+    command:
+      - "-n"
+      - "--log-file=stdout"
+      - "--listening-ip=${ORBITAL_RELE_IP:-127.0.0.1}"
+      - "--relay-ip=${ORBITAL_RELE_IP:-127.0.0.1}"
+      - "--listening-port=3478"
+      - "--min-port=49160"
+      - "--max-port=49400"
+      - "--realm=orbital"
+      - "--use-auth-secret"
+      - "--static-auth-secret=${ORBITAL_RELE_SEGREDO:-}"
+      - "--fingerprint"
+      - "--stale-nonce=600"
+      - "--no-tls"
+      - "--no-dtls"
+      - "--no-cli"
+      - "--no-tcp-relay"
+      - "--no-multicast-peers"
+      - "--total-quota=200"
+      - "--max-bps=2500000"
+      # sem isto daria para alcançar a rede interna do servidor por aqui
+      - "--denied-peer-ip=0.0.0.0-0.255.255.255"
+      - "--denied-peer-ip=10.0.0.0-10.255.255.255"
+      - "--denied-peer-ip=100.64.0.0-100.127.255.255"
+      - "--denied-peer-ip=127.0.0.0-127.255.255.255"
+      - "--denied-peer-ip=169.254.0.0-169.254.255.255"
+      - "--denied-peer-ip=172.16.0.0-172.31.255.255"
+      - "--denied-peer-ip=192.168.0.0-192.168.255.255"
 networks:
   coolify: {external: true}

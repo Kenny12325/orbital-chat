@@ -141,6 +141,16 @@ fn claims(jwt: &str, client: &str, nonce: &str, now: i64) -> Option<Identity> {
     .filter(|i| !i.sub.is_empty())
 }
 
+/// Senha temporária do coturn (`use-auth-secret`): HMAC-SHA1 do usuário, que é a hora em que ela vence.
+pub fn relay_pass(secret: &str, until: i64) -> (String, String) {
+    use hmac::{Hmac, Mac};
+    let user = format!("{until}:orbital");
+    let mut mac = Hmac::<sha1::Sha1>::new_from_slice(secret.as_bytes()).expect("aceita qualquer tamanho");
+    mac.update(user.as_bytes());
+    let pass = base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
+    (user, pass)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

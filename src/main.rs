@@ -64,6 +64,8 @@ struct App {
     images: String,
     /// Nome do servidor com login, mostrado no topo dos canais.
     title: String,
+    /// Retransmissor (coturn): endereço e segredo em comum com ele.
+    relay: Option<(String, String)>,
 }
 
 type Shared = Arc<App>;
@@ -73,6 +75,13 @@ fn now() -> i64 {
 }
 
 impl App {
+    /// Acesso de um dia ao retransmissor, usado só quando dois PCs não se alcançam direto.
+    fn relay(&self) -> Value {
+        let Some((ip, secret)) = &self.relay else { return Value::Null };
+        let (user, pass) = auth::relay_pass(secret, now() / 1000 + 24 * 3600);
+        json!({ "urls": [format!("turn:{ip}:3478?transport=udp"), format!("turn:{ip}:3478?transport=tcp")], "username": user, "credential": pass })
+    }
+
     fn send_where(&self, msg: &Value, pick: impl Fn(u64, &Conn) -> bool) {
         let text = Utf8Bytes::from(msg.to_string());
         for (id, c) in self.conns.lock().unwrap().iter() {
@@ -120,7 +129,7 @@ impl App {
             me.state = Value::Null;
             (me.name.clone(), who(me), peers)
         };
-        self.send_where(&json!({ "type": "joined", "id": id.to_string(), "room": label, "peers": peers }), |i, _| i == id);
+        self.send_where(&json!({ "type": "joined", "id": id.to_string(), "room": label, "peers": peers, "relay": self.relay() }), |i, _| i == id);
         let peer = json!({ "id": id.to_string(), "name": name, "who": who });
         self.to_room(&room, &json!({ "type": "peer-joined", "peer": peer }), id);
     }
@@ -614,7 +623,8 @@ async fn main() {
     let images = format!("{data}/img");
     std::fs::create_dir_all(&images).expect("sem pasta de dados");
     let db = Db::open(&format!("{data}/orbital.db"), &var("ORBITAL_ADMIN", "").trim().to_lowercase()).expect("banco não abriu");
-    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, title: var("ORBITAL_NOME", "Orbital") });
+    let relay = Some((var("ORBITAL_RELE_IP", ""), var("ORBITAL_RELE_SEGREDO", ""))).filter(|(ip, secret)| !ip.is_empty() && !secret.is_empty());
+    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, title: var("ORBITAL_NOME", "Orbital"), relay });
 
     let js = |body: &'static str| get(move || async move { asset("text/javascript; charset=utf-8", body) });
     let router = Router::new()

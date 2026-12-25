@@ -3,10 +3,11 @@
 // Chamada: malha WebRTC (cada pessoa conecta com todas), voz, telas, volume e arquivos diretos.
 // Ideal para grupos pequenos (até ~6 pessoas). A interface fica em app.js.
 
-const ICE_SERVERS = [
+const iceServers = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
+let relay = null; // retransmissor do servidor, para quando não há caminho direto
 
 let myId = null; // id desta conexão no servidor
 const peers = new Map(); // id -> { key, name, pc, state, screen, vol, screenVol, audios:Set, ... }
@@ -340,7 +341,7 @@ function broadcastState() {
 
 function createPeer({ id, name, who }) {
   closePeer(id);
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  const pc = new RTCPeerConnection({ iceServers: relay ? [...iceServers, relay] : iceServers });
   const peer = {
     id, name, pc,
     key: who || id,
@@ -561,12 +562,13 @@ function createTile(id, stream) {
   const el = document.createElement('div');
   el.className = 'tile';
   el.dataset.conn = peer ? id : myId;
-  el.innerHTML = `<video autoplay playsinline muted></video>
+  el.innerHTML = `<p class="tile-wait">Conectando à tela…</p><video autoplay playsinline muted></video>
     <div class="tile-label"><span class="live-tag">AO VIVO</span><span class="tile-name"></span><span class="stats"></span></div>
     <div class="tile-actions"><button type="button" class="ibtn t-vol" title="Volume">${icon('vol')}</button><button type="button" class="ibtn t-full" title="Tela cheia">${icon('full')}</button></div>`;
   const video = el.querySelector('video');
   video.muted = true; // o som sai pelo <audio> do participante
   video.srcObject = stream;
+  video.addEventListener('loadeddata', () => el.querySelector('.tile-wait').remove(), { once: true });
   el.querySelector('.tile-name').textContent = peer ? peer.name : 'Sua tela';
   const vol = el.querySelector('.t-vol');
   if (peer) vol.onclick = () => openPerson(vol, peer.key, id);
