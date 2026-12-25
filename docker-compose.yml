@@ -1,0 +1,28 @@
+# Publica atrás do Traefik do Coolify. O domínio vem do .env (ORBITAL_DOMINIO=... e, se quiser um segundo, ORBITAL_DOMINIO_2).
+services:
+  orbital:
+    build: {context: ., network: host}
+    container_name: orbital-chat
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    logging: {driver: json-file, options: {max-size: 1m, max-file: "2"}}
+    volumes: ["./baixar:/baixar:ro"] # OrbitalChat.exe (ver app/)
+    networks: [coolify]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=coolify"
+      - "traefik.http.services.orbital.loadbalancer.server.port=3000"
+      - "traefik.http.routers.orbital.rule=Host(`${ORBITAL_DOMINIO}`) || Host(`${ORBITAL_DOMINIO_2:-${ORBITAL_DOMINIO}}`)"
+      - "traefik.http.routers.orbital.entrypoints=https"
+      - "traefik.http.routers.orbital.tls=true"
+      - "traefik.http.routers.orbital.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.orbital.service=orbital"
+      - "traefik.http.routers.orbital-http.rule=Host(`${ORBITAL_DOMINIO}`) || Host(`${ORBITAL_DOMINIO_2:-${ORBITAL_DOMINIO}}`)"
+      - "traefik.http.routers.orbital-http.entrypoints=http"
+      - "traefik.http.routers.orbital-http.middlewares=orbital-https"
+      - "traefik.http.middlewares.orbital-https.redirectscheme.scheme=https"
+networks:
+  coolify: {external: true}
