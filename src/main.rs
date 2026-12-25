@@ -64,6 +64,8 @@ struct App {
     images: String,
     /// Nome do servidor com login, mostrado no topo dos canais.
     title: String,
+    /// Até este instante (ms), quem entra com o Google é liberado na hora.
+    open_until: i64,
 }
 
 type Shared = Arc<App>;
@@ -452,7 +454,7 @@ async fn callback(State(app): State<Shared>, headers: HeaderMap, Query(q): Query
     let worker = app.clone();
     let who = tokio::task::spawn_blocking(move || worker.google.as_ref()?.finish(&started, &state, &code, now())).await;
     let Ok(Some(who)) = who else { return fail() };
-    match app.db.login(&who.email, &who.sub, &who.name, now()) {
+    match app.db.login(&who.email, &who.sub, &who.name, now(), now() < app.open_until) {
         Ok(Some(member)) => {
             let token = auth::random();
             if app.db.new_session(&auth::hash(&token), member, now()).is_err() {
@@ -614,7 +616,7 @@ async fn main() {
     let images = format!("{data}/img");
     std::fs::create_dir_all(&images).expect("sem pasta de dados");
     let db = Db::open(&format!("{data}/orbital.db"), &var("ORBITAL_ADMIN", "").trim().to_lowercase()).expect("banco não abriu");
-    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, title: var("ORBITAL_NOME", "Orbital") });
+    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, title: var("ORBITAL_NOME", "Orbital"), open_until: var("ORBITAL_ABERTO_ATE", "0").parse::<i64>().unwrap_or(0) * 1000 });
 
     let js = |body: &'static str| get(move || async move { asset("text/javascript; charset=utf-8", body) });
     let router = Router::new()
