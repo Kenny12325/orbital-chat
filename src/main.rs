@@ -38,7 +38,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::{sync::mpsc, time::timeout};
 
-const MAX_MESSAGE: usize = 256 * 1024; // folga para o SDP; chat é cortado em 2000
+const MAX_MESSAGE: usize = 96 * 1024; // SDP ou foto da sala por código; chat é cortado em 2000
 const MAX_IMAGE: usize = 1024 * 1024;
 const MAX_IMAGES_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
 const QUEUE: usize = 256; // mensagens pendentes por pessoa antes de descartar
@@ -262,6 +262,30 @@ fn or(text: String, default: &str) -> String {
     if text.is_empty() { default.into() } else { text }
 }
 
+/// Limite de ritmo: `max` de uma vez, `rate` por segundo depois disso.
+struct Bucket {
+    max: f32,
+    rate: f32,
+    left: f32,
+    last: Instant,
+}
+
+impl Bucket {
+    fn new(max: f32, rate: f32) -> Self {
+        Bucket { max, rate, left: max, last: Instant::now() }
+    }
+
+    fn take(&mut self) -> bool {
+        self.left = (self.left + self.last.elapsed().as_secs_f32() * self.rate).min(self.max);
+        self.last = Instant::now();
+        let ok = self.left >= 1.0;
+        if ok {
+            self.left -= 1.0;
+        }
+        ok
+    }
+}
+
 async fn connection(socket: WebSocket, app: Shared, user: Option<User>) {
     let id = app.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let (mut sink, mut stream) = socket.split();
@@ -284,8 +308,8 @@ async fn connection(socket: WebSocket, app: Shared, user: Option<User>) {
         let _ = sink.close().await;
     });
 
-    // Até 20 mensagens de conversa de uma vez, 2 por segundo depois disso
-    let (mut tokens, mut last) = (20f32, Instant::now());
+    // Conversa: 20 de uma vez e 2 por segundo. Sinais da chamada: 400 e 40 por segundo.
+    let (mut talk, mut signals) = (Bucket::new(20.0, 2.0), Bucket::new(400.0, 40.0));
     loop {
         // O navegador responde aos pings sozinho; silêncio longo = conexão morta.
         let frame = tokio::select! {
@@ -295,13 +319,9 @@ async fn connection(socket: WebSocket, app: Shared, user: Option<User>) {
         let Ok(Some(Ok(frame))) = frame else { break };
         let Message::Text(text) = frame else { continue };
         let Ok(msg) = serde_json::from_str::<Value>(&text) else { continue };
-        if !matches!(msg["type"].as_str(), Some("signal" | "state")) {
-            tokens = (tokens + last.elapsed().as_secs_f32() * 2.0).min(20.0);
-            last = Instant::now();
-            if tokens < 1.0 {
-                continue;
-            }
-            tokens -= 1.0;
+        let bucket = if matches!(msg["type"].as_str(), Some("signal" | "state")) { &mut signals } else { &mut talk };
+        if !bucket.take() {
+            continue;
         }
         app.handle(id, &msg);
     }

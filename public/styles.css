@@ -202,8 +202,8 @@ h3, .category { font-size: 12px; font-weight: 700; letter-spacing: .02em; color:
 
 /* ---------- Chamada ---------- */
 .callgrid { flex: 0 0 42%; min-height: 150px; display: flex; flex-wrap: wrap; align-content: center; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: var(--stage); overflow-y: auto; }
-.person-tile { position: relative; width: 210px; aspect-ratio: 16 / 9; display: grid; place-items: center; border-radius: 8px; background: var(--active); }
-.person-tile .avatar { width: 64px; height: 64px; font-size: 24px; }
+.person-tile { position: relative; width: clamp(170px, 31%, 320px); aspect-ratio: 16 / 9; display: grid; place-items: center; border-radius: 8px; background: var(--active); }
+.person-tile .avatar { width: 80px; height: 80px; font-size: 30px; }
 .person-tile .tile-name { position: absolute; left: 10px; bottom: 7px; max-width: 80%; font-size: 14px; }
 .person-tile > .i { position: absolute; right: 9px; bottom: 9px; width: 16px; height: 16px; color: var(--muted); }
 .person-tile.speaking, .tile.speaking { box-shadow: 0 0 0 2px var(--green); }
@@ -226,7 +226,8 @@ h3, .category { font-size: 12px; font-weight: 700; letter-spacing: .02em; color:
 .tile-actions .ibtn { background: rgb(9 12 17 / .78); color: var(--text); }
 .tile-actions .ibtn:hover { background: var(--active); }
 @media (hover: hover) {
-  .tile:not(:hover):not(:focus-within) .tile-actions, .tile:not(:hover) .stats { opacity: 0; }
+  .tile:not(:hover):not(:focus-within) .tile-actions { opacity: 0; }
+  .tile:not(:hover) .stats { display: none; }
 }
 .stage.focused { grid-template-columns: 1fr repeat(var(--side), minmax(0, 192px)) 1fr; grid-template-rows: minmax(0, 1fr) 108px; }
 .tile.big { grid-row: 1; grid-column: 1 / -1; }
@@ -286,7 +287,11 @@ h3, .category { font-size: 12px; font-weight: 700; letter-spacing: .02em; color:
   .sidebar.open { transform: none; visibility: visible; }
   .channel, .voice-user { height: 40px; }
   .msg { padding-right: 16px; }
-  .composer { margin: 0 8px 10px; }
+  .composer { margin: 0 12px 12px; }
+  /* a busca vira só a lupa e abre ao tocar, para o nome do canal caber */
+  .search-box:not(:focus-within) { width: 34px; min-width: 34px; background: none; }
+  .search-box { position: relative; }
+  .search-box:not(:focus-within) input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
   .watching .chat { flex-basis: 45%; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
