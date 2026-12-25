@@ -1,0 +1,1 @@
+{"$schema":"../gen/schemas/desktop-schema.json","description":"Permissões da janela principal do Orbital Chat","identifier":"default","permissions":["core:default","core:event:default"],"windows":["main"]}

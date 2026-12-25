@@ -12,7 +12,9 @@ let myId = null; // id desta conexão no servidor
 const peers = new Map(); // id -> { key, name, pc, state, screen, vol, screenVol, audios:Set, ... }
 let deafened = false;
 let audioCtx = null;
-let micStream = null;
+let micStream = null; // o que os outros recebem
+let micRaw = null; // o microfone em si; difere de micStream quando há ajuste de volume
+let micGain = null;
 let micMuted = false;
 let mutedByDeafen = false;
 let screenStream = null;
@@ -227,7 +229,7 @@ const isScreenAudio = (peer, a) => a.stream === peer.screen || a.stream.getVideo
 function applyVolume(peer) {
   for (const a of peer.audios) {
     const vol = isScreenAudio(peer, a) ? peer.screenVol : peer.vol;
-    const gain = vol.muted || deafened ? 0 : vol.level;
+    const gain = vol.muted || deafened ? 0 : vol.level * prefs.outVol / 100;
     // Até 100% toca pelo <audio>, que o cancelamento de eco do navegador enxerga.
     // Acima disso o <audio> não chega: só aí entra o amplificador.
     a.el.volume = Math.min(gain, 1);
@@ -241,9 +243,23 @@ function applyVolume(peer) {
   }
 }
 
+function applyVolumes() {
+  for (const peer of peers.values()) applyVolume(peer);
+}
+
 function audio() {
-  audioCtx ??= new AudioContext();
+  if (!audioCtx) { audioCtx = new AudioContext(); applySink(audioCtx); }
   return audioCtx;
+}
+
+/// Fone escolhido nas configurações; se ele foi desligado, fica a saída padrão.
+function applySink(target) {
+  if (target.setSinkId && (prefs.sink || target.sinkId)) target.setSinkId(prefs.sink).catch(() => {});
+}
+
+function applySinks() {
+  if (audioCtx) applySink(audioCtx);
+  for (const peer of peers.values()) for (const a of peer.audios) applySink(a.el);
 }
 
 function source(a) {
@@ -261,7 +277,7 @@ function dropAudio(peer, a) {
 /// Como no Discord: ensurdecer também fecha o microfone; voltar a ouvir reabre se foi isso que fechou.
 function toggleDeafen() {
   deafened = !deafened;
-  for (const p of peers.values()) applyVolume(p);
+  applyVolumes();
   if (deafened && micStream && !micMuted) { mutedByDeafen = true; setMuted(true); }
   else if (!deafened && mutedByDeafen) setMuted(false);
   if (!deafened) mutedByDeafen = false;
@@ -371,6 +387,7 @@ function createPeer({ id, name, who }) {
       document.body.appendChild(el);
       const a = { el, stream: el.srcObject };
       peer.audios.add(a);
+      applySink(el);
       applyVolume(peer);
       const drop = () => dropAudio(peer, a);
       track.onended = drop;
@@ -655,7 +672,72 @@ function removeTracks(stream) {
 // ---------- Voz ----------
 function setMuted(muted) {
   micMuted = muted;
-  if (micStream) for (const t of micStream.getAudioTracks()) t.enabled = !muted;
+  for (const stream of [micRaw, micStream]) if (stream) for (const t of stream.getAudioTracks()) t.enabled = !muted;
+}
+
+async function captureMic() {
+  const audio = { echoCancellation: prefs.echo, noiseSuppression: prefs.noise, autoGainControl: true };
+  if (prefs.mic) {
+    // `exact` porque com `ideal` o Chrome pode devolver outro aparelho
+    try { return await navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: { exact: prefs.mic } } }); }
+    catch (err) { if (err.name !== 'OverconstrainedError') throw err; } // foi desconectado: usa o padrão
+  }
+  return navigator.mediaDevices.getUserMedia({ audio });
+}
+
+function micError(err) {
+  toast(err && err.name === 'NotAllowedError'
+    ? 'Sem permissão para o microfone. Libere no cadeado ao lado do endereço.'
+    : 'Não encontrei um microfone neste dispositivo.');
+}
+
+/// Em 100% o microfone vai direto; fora disso passa por um ganho.
+function withMicVolume(raw) {
+  micGain = null;
+  if (prefs.micVol === 100) return raw;
+  micGain = audio().createGain();
+  micGain.gain.value = prefs.micVol / 100;
+  const out = audioCtx.createMediaStreamDestination();
+  audioCtx.createMediaStreamSource(raw).connect(micGain).connect(out);
+  audioCtx.resume();
+  return out.stream;
+}
+
+/// Põe este microfone na chamada; se já havia um, troca sem ninguém precisar reconectar.
+function useMic(raw) {
+  const old = [micStream, micRaw].flatMap((s) => (s ? s.getTracks() : []));
+  micRaw = raw;
+  micStream = withMicVolume(raw);
+  myMeter = null;
+  setMuted(micMuted);
+  const [track] = micStream.getAudioTracks();
+  for (const { pc } of peers.values()) {
+    const sender = pc.getSenders().find((s) => s.track && old.includes(s.track));
+    if (sender) sender.replaceTrack(track).catch((err) => console.warn('Microfone não trocado:', err));
+    else pc.addTrack(track, micStream);
+  }
+  const live = [...raw.getTracks(), track];
+  for (const t of old) if (!live.includes(t)) t.stop();
+}
+
+function micVolumeChanged() {
+  if (micGain) micGain.gain.value = prefs.micVol / 100;
+  else if (micRaw && prefs.micVol !== 100) useMic(micRaw);
+}
+
+async function restartMic() {
+  if (!micStream) return;
+  const before = micRaw;
+  // fecha antes de abrir: com o antigo aberto, o Chrome repete os filtros dele
+  for (const t of before.getTracks()) t.stop();
+  let raw;
+  try { raw = await captureMic(); } catch (err) {
+    micError(err);
+    if (micRaw === before) stopMic();
+    return;
+  }
+  if (micRaw !== before) { for (const t of raw.getTracks()) t.stop(); return; } // saiu ou trocou de novo
+  useMic(raw);
 }
 
 async function startMic() {
@@ -666,27 +748,24 @@ async function startMic() {
   }
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    stream = await captureMic();
   } catch (err) {
-    toast(err && err.name === 'NotAllowedError'
-      ? 'Sem permissão para o microfone. Libere no cadeado ao lado do endereço.'
-      : 'Não encontrei um microfone neste dispositivo.');
+    micError(err);
     return;
   }
   if (!inCall() || micStream) { for (const t of stream.getTracks()) t.stop(); return; }
-  micStream = stream;
-  myMeter = null;
-  setMuted(micMuted || deafened);
-  for (const peer of peers.values()) for (const t of stream.getAudioTracks()) peer.pc.addTrack(t, stream);
+  micMuted ||= deafened;
+  useMic(stream);
   broadcastState();
 }
 
 function stopMic() {
   if (!micStream) return;
   const stream = micStream;
+  for (const t of micRaw.getTracks()) t.stop();
   micStream = null;
+  micRaw = null;
+  micGain = null;
   myMeter = null;
   removeTracks(stream);
   broadcastState();

@@ -293,7 +293,7 @@ function chime(up) {
     const gain = ctx.createGain();
     osc.frequency.setValueAtTime(up ? 440 : 587, ctx.currentTime);
     osc.frequency.setValueAtTime(up ? 587 : 440, ctx.currentTime + 0.09);
-    gain.gain.setValueAtTime(deafened ? 0 : 0.05, ctx.currentTime);
+    gain.gain.setValueAtTime(deafened ? 0 : 0.05 * Math.min(1, prefs.outVol / 100), ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.25);
     osc.connect(gain).connect(ctx.destination);
     osc.start();
@@ -331,11 +331,11 @@ function popover(anchor, ...content) {
   pop.replaceChildren(...content);
   pop.hidden = false;
   const a = anchor.getBoundingClientRect();
-  const w = pop.offsetWidth;
-  const h = pop.offsetHeight;
+  const { width: w, height: h } = pop.getBoundingClientRect();
+  const z = prefs.zoom / 100; // as medidas vêm na escala da janela; left e top, na da interface
   const left = a.right + 8 + w < innerWidth ? a.right + 8 : Math.max(8, a.left - w - 8);
-  pop.style.left = `${Math.min(left, innerWidth - w - 8)}px`;
-  pop.style.top = `${Math.max(8, Math.min(a.top, innerHeight - h - 8))}px`;
+  pop.style.left = `${Math.min(left, innerWidth - w - 8) / z}px`;
+  pop.style.top = `${Math.max(8, Math.min(a.top, innerHeight - h - 8)) / z}px`;
 }
 
 function openPerson(anchor, key, id) {
@@ -427,6 +427,7 @@ function paintMe() {
   const { name, photo } = person(myKey());
   paintAvatar($('btn-me').querySelector('.avatar'), name, photo);
   $('btn-me').querySelector('b').textContent = name;
+  if ($('set-avatar')) paintAvatar($('set-avatar'), name, photo);
 }
 
 /// Imagem no servidor com login fica guardada no canal; o resto vai direto de PC para PC.
@@ -745,6 +746,8 @@ async function search() {
 function dialog(...content) {
   const dlg = $('dlg');
   closePopover();
+  stopMicTest();
+  dlg.className = 'dlg';
   dlg.replaceChildren(...content);
   if (!dlg.open) dlg.showModal();
 }
@@ -840,7 +843,10 @@ function join(e) {
 }
 
 function connect() {
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}`);
+  // o app Tauri abre a página do próprio disco e traz o servidor junto
+  ws = new WebSocket(window.__TAURI__
+    ? localStorage.getItem('orbital-server') || 'ws://localhost:3000'
+    : `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}`);
   ws.onopen = () => send(mode === 'guild' ? { type: 'enter' } : { type: 'join', name: myName, room: myRoom });
   ws.onmessage = (event) => { const msg = JSON.parse(event.data); handlers[msg.type]?.(msg); };
   ws.onclose = async () => {
@@ -891,6 +897,7 @@ const handlers = {
     createPeer(peer);
     broadcastState(); // para quem chegou ver nosso estado
     chime(true);
+    notify(`${peer.name} entrou na chamada.`);
     if (mode === 'code') systemLine(`${peer.name} entrou na sala.`);
   },
   'peer-left'(msg) {
@@ -994,7 +1001,7 @@ $('btn-hang').onclick = hangUp;
 $('voice-where').onclick = () => { if (mode === 'guild') openChannel(voiceChannel); };
 $('quality').onchange = changeQuality;
 $('btn-me').onclick = () => openProfile($('btn-me'));
-$('btn-gear').onclick = () => openProfile($('btn-gear'));
+$('btn-gear').onclick = () => openSettings();
 $('server-head').onclick = () => (mode === 'code' ? copyRoom() : admin ? openAccess() : openJump());
 $('rail-home').onclick = () => { const f = feeds.get(view); if (f) toEnd(f); };
 $('rail-jump').onclick = openJump;
@@ -1022,6 +1029,8 @@ $('chat-input').addEventListener('keydown', (e) => {
 $('chat-input').addEventListener('paste', (e) => {
   if (e.clipboardData.files.length) { e.preventDefault(); sendFiles([...e.clipboardData.files]); }
 });
+$('dlg').addEventListener('close', () => { stopMicTest(); $('dlg').replaceChildren(); });
+if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', fillDevices);
 $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) $('dlg').close(); });
 document.addEventListener('pointerdown', (e) => {
   if (!$('pop').hidden && !$('pop').contains(e.target)) closePopover();

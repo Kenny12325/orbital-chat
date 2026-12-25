@@ -96,3 +96,45 @@ Google de quem foi liberado.
 
 O segredo do Google e os tokens ficam só no servidor; o navegador recebe um cookie `HttpOnly` de sessão,
 e o banco guarda apenas o hash dele. Tirar alguém encerra as sessões da pessoa na hora.
+
+## App desktop Tauri (`src-tauri/`)
+
+Executável leve com Tauri 2 (WebView2 do Windows + núcleo Rust), sem Electron.
+O app embute o servidor de sinalização em Rust: ao abrir, ele sobe em
+`http://localhost:3000`, então amigos na mesma rede entram pelo navegador em
+`http://IP-DO-PC:3000`. Login (nome/foto), sala, qualidade e configurações de
+áudio ficam salvos no `localStorage` do WebView, igual ao navegador. Para
+apontar o app para um servidor hospedado, salve o endereço em
+`localStorage` na chave `orbital-server` (ex.: `wss://seu.dominio`).
+
+Ícone oficial (escolhido pelo Vitor em 24/12/2026): o 4, anéis orbitais com
+onda de voz — `icones/icone-4-aneis.png`, com os tamanhos gerados em
+`src-tauri/icons/` (32, 128, 256, 512 e `.ico`). As demais opções seguem em
+`icones/` como alternativas.
+
+### Gerar o executável/instalador no Windows
+
+Pré-requisitos: [Rust](https://rustup.rs) (toolchain MSVC), Microsoft C++
+Build Tools (Visual Studio Installer, carga "Desenvolvimento para desktop
+com C++"), Node.js 18+ e WebView2 Runtime (já vem no Windows 11; no 10, o
+instalador baixa se faltar).
+
+```powershell
+npm install
+npm run app:build
+```
+
+Saída em `src-tauri/target/release/` (`orbital-chat-app.exe`) e instaladores
+NSIS/MSI em `src-tauri/target/release/bundle/`. Para desenvolver com recarga:
+`npm run app:dev`.
+
+A captura nativa em `src-tauri/src/capture.rs` ainda não é chamada por esta interface: a tela é escolhida
+pelo seletor do WebView2.
+
+## Configurações
+
+Abertas pela engrenagem: conta (nome e foto), voz e vídeo (microfone, volume e teste dele, redução de ruído,
+cancelamento de eco, fone ou caixa de som, volume geral, qualidade da tela), volume por pessoa, notificações
+e aparência (tema claro ou escuro e tamanho). Ficam salvas no aparelho, em `orbital-prefs`.
+
+Iniciar com o Windows, abrir minimizado e fechar para a bandeja dependem de código no app e ainda não existem.

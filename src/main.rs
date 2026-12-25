@@ -371,7 +371,7 @@ const CSP: &str = "default-src 'self'; img-src 'self' data: blob:; media-src 'se
     connect-src 'self' ws: wss:; style-src 'self'; object-src 'none'; base-uri 'none'; \
     form-action 'self'; frame-ancestors 'none'";
 
-fn asset(mime: &'static str, body: &'static str) -> Response {
+fn asset(mime: &'static str, body: impl Into<axum::body::Body>) -> Response {
     let headers = [
         (CONTENT_TYPE, mime),
         (CACHE_CONTROL, "no-cache"),
@@ -379,7 +379,7 @@ fn asset(mime: &'static str, body: &'static str) -> Response {
         (X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (REFERRER_POLICY, "no-referrer"),
     ];
-    (headers, body).into_response()
+    (headers, body.into()).into_response()
 }
 
 async fn index(
@@ -620,6 +620,8 @@ async fn main() {
     let router = Router::new()
         .route("/", get(index))
         .route("/app.js", js(include_str!("../public/app.js")))
+        .route("/settings.js", js(include_str!("../public/settings.js")))
+        .route("/logo.png", get(|| async { asset("image/png", include_bytes!("../public/logo.png").as_slice()) }))
         .route("/call.js", js(include_str!("../public/call.js")))
         .route("/styles.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../public/styles.css")) }))
         .route("/baixar/OrbitalChat.exe", get(download))
