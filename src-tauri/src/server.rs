@@ -24,7 +24,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::{sync::mpsc, time::timeout};
 
-const MAX_MESSAGE: usize = 256 * 1024; // folga para o SDP; chat é cortado em 2000
+const MAX_MESSAGE: usize = 2_400_000; // folga para SDP e recursos sociais (sticker/som); chat é cortado em 2000
 const QUEUE: usize = 256; // mensagens pendentes por pessoa antes de descartar
 const PING_EVERY: Duration = Duration::from_secs(25);
 const DEAD_AFTER: Duration = Duration::from_secs(70);
@@ -125,6 +125,11 @@ fn handle(hub: &Hub, me: &Session, msg: &Value) {
             if let Some(to) = msg["to"].as_str().and_then(|t| t.parse().ok()) {
                 hub.send(&me.room, to, &json!({ "type": "signal", "from": id, "data": msg["data"] }));
             }
+        }
+        Some("ext") => {
+            // Recursos sociais: só repassa para a sala (teto já é o MAX_MESSAGE).
+            let ext = json!({ "type": "ext", "from": id, "name": me.name, "kind": msg["kind"], "data": msg["data"] });
+            hub.broadcast(&me.room, &ext, Some(me.id));
         }
         Some("state") if msg["state"].is_object() => {
             let state = json!({ "type": "peer-state", "id": id, "state": msg["state"] });
