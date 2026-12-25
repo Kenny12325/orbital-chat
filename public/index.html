@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Orbital Chat</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23ffb454%22 stroke-width=%222%22><circle cx=%2212%22 cy=%2212%22 r=%224%22 fill=%22%23ffb454%22/><ellipse cx=%2212%22 cy=%2212%22 rx=%2211%22 ry=%225%22 transform=%22rotate(-30 12 12)%22/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%232dd4bf%22 stroke-width=%222%22><circle cx=%2212%22 cy=%2212%22 r=%224%22 fill=%22%232dd4bf%22/><ellipse cx=%2212%22 cy=%2212%22 rx=%2211%22 ry=%225%22 transform=%22rotate(-30 12 12)%22/></svg>">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -19,35 +19,49 @@
     <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11-8.500 8.500a5 5 0 0 1-7-7L13 4a3.500 3.500 0 0 1 5 5l-8.500 8.500a1.700 1.700 0 0 1-2.500-2.500L15 7"/></symbol>
     <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></symbol>
     <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+    <symbol id="i-hash" viewBox="0 0 24 24"><path d="M9 3 7 21M17 3l-2 18M4 8h17M3 16h17"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   </svg>
 
   <section id="join-screen" class="join-screen">
     <div class="join-card">
-      <h1><svg class="i"><use href="#i-orbit"/></svg>Orbital</h1>
+      <div class="join-brand"><span class="brand-mark"><svg class="i"><use href="#i-orbit"/></svg></span>
+        <h1>Orbital</h1>
+        <p>Chat, voz e tela com a sua turma — sem conta, só um código de sala.</p>
+      </div>
       <button id="btn-photo" type="button" class="photo" title="Escolher sua foto"></button>
       <label>Seu nome
-        <input id="input-name" type="text" maxlength="40" autocomplete="name">
+        <input id="input-name" type="text" maxlength="40" autocomplete="name" placeholder="Como vão te chamar">
       </label>
       <label>Código da sala
         <input id="input-room" type="text" maxlength="40" placeholder="Invente um e passe para os amigos" autocomplete="off">
       </label>
-      <button id="btn-join" class="btn primary">Entrar</button>
+      <button id="btn-join" class="btn primary">Entrar na sala</button>
       <p id="join-error" class="error" hidden></p>
       <a class="download" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows<span></span></a>
     </div>
   </section>
 
   <section id="app" class="app" hidden>
+    <nav class="rail" aria-label="Servidores">
+      <span class="rail-item active" title="Orbital"><svg class="i"><use href="#i-orbit"/></svg></span>
+      <span class="rail-sep"></span>
+      <span class="rail-item" title="Em breve"><svg class="i"><use href="#i-plus"/></svg></span>
+    </nav>
+
     <aside class="sidebar">
       <header class="room-header">
         <h2 id="room-title"></h2>
         <span id="conn-status" class="status">conectando…</span>
       </header>
-      <ul id="peer-list" class="peer-list"></ul>
+      <div class="channels">
+        <p class="channels-label">Canais de texto</p>
+        <span class="channel active"><svg class="i"><use href="#i-hash"/></svg>geral</span>
+        <p class="channels-label">Canais de voz</p>
+        <span class="channel"><svg class="i"><use href="#i-vol"/></svg>Órbita</span>
+      </div>
       <div class="controls">
-        <button id="btn-mic" class="btn"><svg class="i"><use href="#i-mic"/></svg><span>Entrar na voz</span></button>
-        <button id="btn-share" class="btn"><svg class="i"><use href="#i-screen"/></svg><span>Compartilhar tela</span></button>
-        <label class="quality">Qualidade
+        <label class="quality">Qualidade da tela
           <select id="quality">
             <option value="720-30">720p · 30 FPS</option>
             <option value="720-60">720p · 60 FPS</option>
@@ -55,23 +69,33 @@
             <option value="1080-60" selected>1080p · 60 FPS</option>
           </select>
         </label>
-        <button id="btn-deafen" class="btn"><svg class="i"><use href="#i-ear"/></svg><span>Silenciar todos</span></button>
-        <button id="btn-leave" class="btn danger"><svg class="i"><use href="#i-exit"/></svg><span>Sair da sala</span></button>
         <a class="download" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows<span></span></a>
       </div>
     </aside>
 
     <main class="main">
+      <header class="topbar"><svg class="i"><use href="#i-hash"/></svg><strong>geral</strong><span class="topbar-hint">Arraste arquivos para a janela para compartilhar</span></header>
       <div id="stage" class="stage" hidden></div>
       <div class="chat">
         <div id="messages" class="messages" aria-live="polite"></div>
         <form id="chat-form" class="chat-form">
           <button id="btn-file" type="button" class="vbtn" title="Enviar arquivo (até 1 GB)"><svg class="i"><use href="#i-clip"/></svg></button>
-          <input id="chat-input" type="text" maxlength="2000" placeholder="Mensagem" autocomplete="off">
-          <button type="submit" class="btn primary">Enviar</button>
+          <input id="chat-input" type="text" maxlength="2000" placeholder="Mensagem em #geral" autocomplete="off">
+          <button type="submit" class="btn primary send">Enviar</button>
         </form>
       </div>
+      <div class="callbar">
+        <button id="btn-mic" class="btn"><svg class="i"><use href="#i-mic"/></svg><span>Entrar na voz</span></button>
+        <button id="btn-share" class="btn"><svg class="i"><use href="#i-screen"/></svg><span>Compartilhar tela</span></button>
+        <button id="btn-deafen" class="btn"><svg class="i"><use href="#i-ear"/></svg><span>Silenciar todos</span></button>
+        <button id="btn-leave" class="btn danger"><svg class="i"><use href="#i-exit"/></svg><span>Sair da sala</span></button>
+      </div>
     </main>
+
+    <aside class="members">
+      <p class="channels-label">Na sala</p>
+      <ul id="peer-list" class="peer-list"></ul>
+    </aside>
   </section>
 
   <input id="pick-photo" type="file" accept="image/*" hidden>
