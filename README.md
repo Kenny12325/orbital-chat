@@ -81,3 +81,18 @@ public/styles.css  visual escuro responsivo
 public/app.js      cliente: chat, voz, tela, WebRTC
 package.json       dependência única do servidor Node: ws
 ```
+
+## Servidor com login (opcional, só na versão Rust)
+
+Além da sala por código, o servidor pode ter canais e histórico guardados, com entrada só pela conta
+Google de quem foi liberado.
+
+1. No Google Cloud, crie um cliente OAuth do tipo "Aplicativo da Web" com o retorno
+   `https://SEU_DOMINIO/auth/callback`.
+2. No `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ORBITAL_ADMIN` (e-mail de quem administra) e
+   `ORBITAL_NOME` (nome do servidor).
+3. `mkdir dados && chown 65534 dados`, e suba o contêiner. Os outros e-mails são liberados na própria
+   tela, em "Pessoas e acessos".
+
+O segredo do Google e os tokens ficam só no servidor; o navegador recebe um cookie `HttpOnly` de sessão,
+e o banco guarda apenas o hash dele. Tirar alguém encerra as sessões da pessoa na hora.

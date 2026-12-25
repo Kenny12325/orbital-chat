@@ -1,0 +1,699 @@
+'use strict';
+
+// Chamada: malha WebRTC (cada pessoa conecta com todas), voz, telas, volume e arquivos diretos.
+// Ideal para grupos pequenos (até ~6 pessoas). A interface fica em app.js.
+
+const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+];
+
+let myId = null; // id desta conexão no servidor
+const peers = new Map(); // id -> { key, name, pc, state, screen, vol, screenVol, audios:Set, ... }
+let deafened = false;
+let audioCtx = null;
+let micStream = null;
+let micMuted = false;
+let mutedByDeafen = false;
+let screenStream = null;
+let statsTimer = null;
+
+// ---------- Arquivos: direto de um PC para o outro (canal de dados WebRTC) ----------
+const FILE_MAX = 1024 ** 3;
+const CHUNK = 64 * 1024;
+const sharedFiles = new Map(); // id -> File (só a referência; lido do disco ao enviar)
+const fileOwners = new Map(); // id -> id atual de quem oferece
+
+function fmtSize(n) {
+  if (n < 1024 ** 2) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`;
+}
+
+function fileCard(author, file, info) {
+  const card = document.createElement('div');
+  card.className = 'file';
+  card.innerHTML = '<b></b><div class="info"></div>';
+  card.firstChild.textContent = file.name;
+  card.lastChild.textContent = `${fmtSize(file.size)}${info}`;
+  addCallCard(author, card);
+  return card;
+}
+
+function shareFiles(files) {
+  for (const file of files) {
+    if (!file.size) { toast(`"${file.name}" está vazio ou é uma pasta.`); continue; }
+    if (file.size > FILE_MAX) { toast(`"${file.name}" passa de 1 GB.`); continue; }
+    const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    sharedFiles.set(id, file);
+    for (const peerId of peers.keys()) offerFile(peerId, id, file);
+    fileCard(myKey(), file, ' · disponível enquanto você estiver na chamada');
+  }
+}
+
+function offerFile(peerId, id, file) {
+  sendSignal(peerId, { file: { id, name: file.name, size: file.size } });
+}
+
+function offerAllFiles(peerId) {
+  for (const [id, file] of sharedFiles) offerFile(peerId, id, file);
+}
+
+function receiveOffer(from, peer, raw) {
+  const file = { id: String(raw.id), name: String(raw.name).slice(0, 200), size: Number(raw.size) };
+  if (!(file.size > 0 && file.size <= FILE_MAX)) return;
+  const known = fileOwners.has(file.id);
+  fileOwners.set(file.id, from); // quem reconecta volta com outro id
+  if (known) return;
+  const card = fileCard(peer.key, file, '');
+  const btn = document.createElement('button');
+  btn.className = 'btn';
+  btn.textContent = 'Baixar';
+  btn.onclick = () => downloadFile(file, card, btn);
+  card.appendChild(btn);
+}
+
+async function downloadFile(file, card, btn) {
+  const info = card.querySelector('.info');
+  const gone = 'Quem enviou já saiu da chamada.';
+  if (!peers.has(fileOwners.get(file.id))) { info.textContent = gone; return; }
+  // Com showSaveFilePicker (Chrome, Edge e app) grava direto no disco; sem ele, junta na RAM.
+  let disk = null;
+  if (window.showSaveFilePicker) {
+    try {
+      disk = await (await showSaveFilePicker({ suggestedName: file.name })).createWritable();
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+    }
+  }
+  const peer = peers.get(fileOwners.get(file.id));
+  if (!peer) { info.textContent = gone; return; }
+
+  const parts = [];
+  const bar = document.createElement('progress');
+  bar.max = file.size;
+  bar.value = 0;
+  btn.hidden = true;
+  card.appendChild(bar);
+  let got = 0;
+  let finished = false;
+  let writes = Promise.resolve();
+  let lastPaint = 0;
+  const start = performance.now();
+  const channel = peer.pc.createDataChannel(`file:${file.id}`);
+  channel.binaryType = 'arraybuffer';
+
+  const end = async (error) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(waiting);
+    channel.close();
+    try {
+      await writes;
+      if (error) throw error;
+      if (disk) await disk.close();
+      else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob(parts));
+        a.download = file.name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      }
+      info.textContent = `${fmtSize(file.size)} · baixado`;
+    } catch (err) {
+      if (disk) disk.abort().catch(() => {});
+      info.textContent = `Não terminou: ${err.message}`;
+    }
+    bar.remove();
+    btn.hidden = false;
+    btn.textContent = 'Baixar de novo';
+  };
+  const waiting = setTimeout(() => end(new Error('sem conexão direta com quem enviou')), 20_000);
+  channel.onopen = () => clearTimeout(waiting);
+  channel.onclose = () => end(new Error('a conexão caiu'));
+  channel.onmessage = ({ data }) => {
+    got += data.byteLength;
+    if (disk) writes = writes.then(() => disk.write(data));
+    else parts.push(data);
+    const now = performance.now();
+    if (now - lastPaint > 250) {
+      lastPaint = now;
+      bar.value = got;
+      info.textContent = `${fmtSize(got)} de ${fmtSize(file.size)} · ${fmtSize(got * 1000 / (now - start))}/s`;
+    }
+    if (got >= file.size) end();
+  };
+}
+
+async function sendFile(channel) {
+  const file = sharedFiles.get(channel.label.slice(5));
+  if (!file) { channel.close(); return; }
+  channel.bufferedAmountLowThreshold = 1024 ** 2;
+  if (channel.readyState !== 'open') await new Promise((ok) => { channel.onopen = ok; channel.onclose = ok; });
+  try {
+    for (let at = 0; at < file.size; at += 16 * CHUNK) {
+      const block = await file.slice(at, at + 16 * CHUNK).arrayBuffer();
+      for (let i = 0; i < block.byteLength; i += CHUNK) {
+        if (channel.readyState !== 'open') return;
+        channel.send(block.slice(i, i + CHUNK));
+      }
+      // só lê mais do disco quando a rede escoar
+      if (channel.bufferedAmount > 4 * 1024 ** 2) {
+        await new Promise((ok) => { channel.onbufferedamountlow = ok; channel.onclose = ok; });
+      }
+    }
+  } catch (err) {
+    console.warn('Envio interrompido:', err);
+    channel.close();
+  }
+}
+
+// ---------- Volume (só muda o que VOCÊ ouve) ----------
+const BLAST = 8; // botão "Estourar" = 800%
+
+function loadVolume(id) {
+  const saved = parseFloat(localStorage.getItem(`orbital-vol-${id}`));
+  return { id, level: saved >= 0 && saved <= 1 ? saved : 1, muted: false };
+}
+
+// O controle vai de 0 a 100 na metade esquerda e de 100% a 800% na direita: até o
+// normal o ajuste é fino, e do estouro dá para voltar arrastando, sem salto.
+const toGain = (pos) => (pos <= 50 ? pos / 50 : BLAST ** ((pos - 50) / 50));
+const toPos = (gain) => (gain <= 1 ? gain * 50 : 50 + 50 * Math.log(gain) / Math.log(BLAST));
+
+function volumeControl(vol, label, onChange) {
+  const box = document.createElement('div');
+  box.className = 'volume';
+  box.innerHTML = `<div class="volume-top"><span></span><output></output></div>
+    <input type="range" min="0" max="100" step="1">
+    <div class="volume-actions"><button type="button" class="btn small v-mute"></button><button type="button" class="btn small v-blast"></button></div>`;
+  const [out, range, mute, blast] = ['output', 'input', '.v-mute', '.v-blast'].map((s) => box.querySelector(s));
+  box.querySelector('span').textContent = label;
+  range.setAttribute('aria-label', label);
+  range.title = 'Arraste ou use a roda do mouse';
+  const paint = () => {
+    const loud = vol.level > 1.005;
+    mute.textContent = vol.muted ? 'Voltar a ouvir' : 'Silenciar';
+    mute.classList.toggle('danger', vol.muted);
+    blast.textContent = loud ? 'Normal' : 'Estourar';
+    blast.title = loud ? 'Voltar para 100%' : 'Volume no talo, só para você';
+    box.classList.toggle('loud', loud && !vol.muted);
+    range.value = toPos(vol.level);
+    range.style.setProperty('--pos', `${toPos(vol.level)}%`);
+    out.textContent = vol.muted ? 'mudo' : `${Math.round(vol.level * 100)}%`;
+    range.setAttribute('aria-valuetext', out.textContent);
+    onChange();
+  };
+  const set = (level) => {
+    vol.level = level;
+    vol.muted = false;
+    // o estouro não volta sozinho na próxima vez
+    localStorage.setItem(`orbital-vol-${vol.id}`, Math.min(level, 1));
+    paint();
+  };
+  const move = (pos) => set(toGain(Math.abs(pos - 50) < 3 ? 50 : Math.max(0, Math.min(100, pos)))); // encaixa em 100%
+  mute.onclick = () => { vol.muted = !vol.muted; paint(); };
+  blast.onclick = () => set(vol.level > 1.005 ? 1 : BLAST);
+  range.oninput = () => move(Number(range.value));
+  box.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    move(Math.round(toPos(vol.level) / 5) * 5 + (e.deltaY < 0 ? 5 : -5));
+  }, { passive: false });
+  paint();
+  return box;
+}
+
+const isScreenAudio = (peer, a) => a.stream === peer.screen || a.stream.getVideoTracks().length > 0;
+
+function applyVolume(peer) {
+  for (const a of peer.audios) {
+    const vol = isScreenAudio(peer, a) ? peer.screenVol : peer.vol;
+    const gain = vol.muted || deafened ? 0 : vol.level;
+    // Até 100% toca pelo <audio>, que o cancelamento de eco do navegador enxerga.
+    // Acima disso o <audio> não chega: só aí entra o amplificador.
+    a.el.volume = Math.min(gain, 1);
+    a.el.muted = gain === 0 || gain > 1;
+    if (gain > 1 && !a.gain) {
+      a.gain = audio().createGain();
+      source(a).connect(a.gain).connect(audioCtx.destination);
+    }
+    if (a.gain) a.gain.gain.value = gain > 1 ? gain : 0;
+    if (gain > 1) audioCtx.resume();
+  }
+}
+
+function audio() {
+  audioCtx ??= new AudioContext();
+  return audioCtx;
+}
+
+function source(a) {
+  a.source ??= audio().createMediaStreamSource(a.stream);
+  return a.source;
+}
+
+function dropAudio(peer, a) {
+  a.el.remove();
+  if (a.source) a.source.disconnect();
+  if (a.gain) a.gain.disconnect();
+  peer.audios.delete(a);
+}
+
+/// Como no Discord: ensurdecer também fecha o microfone; voltar a ouvir reabre se foi isso que fechou.
+function toggleDeafen() {
+  deafened = !deafened;
+  for (const p of peers.values()) applyVolume(p);
+  if (deafened && micStream && !micMuted) { mutedByDeafen = true; setMuted(true); }
+  else if (!deafened && mutedByDeafen) setMuted(false);
+  if (!deafened) mutedByDeafen = false;
+  broadcastState();
+}
+
+// ---------- Quem está falando ----------
+const speaking = new Set(); // ids de conexão
+const meters = new WeakMap(); // áudio -> AnalyserNode
+let myMeter = null;
+
+function level(meter) {
+  const data = new Uint8Array(meter.fftSize);
+  meter.getByteTimeDomainData(data);
+  let sum = 0;
+  for (const v of data) sum += (v - 128) ** 2;
+  return Math.sqrt(sum / data.length);
+}
+
+function meterFor(node) {
+  const meter = audioCtx.createAnalyser();
+  meter.fftSize = 512;
+  node.connect(meter);
+  return meter;
+}
+
+const lastHeard = new Map();
+setInterval(() => {
+  if (!micStream && !peers.size) { if (speaking.size) { speaking.clear(); paintSpeaking(); } return; }
+  const now = performance.now();
+  const hear = (id, meter) => { if (level(meter) > 2.2) lastHeard.set(id, now); };
+  if (micStream && !micMuted) {
+    myMeter ??= meterFor(audio().createMediaStreamSource(micStream));
+    hear(myId, myMeter);
+  }
+  for (const [id, peer] of peers) {
+    for (const a of peer.audios) {
+      if (isScreenAudio(peer, a) || peer.state.muted) continue;
+      if (!meters.has(a)) meters.set(a, (source(a), meterFor(a.source)));
+      hear(id, meters.get(a));
+    }
+  }
+  let changed = false;
+  for (const id of [myId, ...peers.keys(), ...speaking]) {
+    const on = now - (lastHeard.get(id) ?? -1e9) < 250 && (id === myId ? !!micStream && !micMuted : peers.has(id));
+    if (on !== speaking.has(id)) { changed = true; if (on) speaking.add(id); else speaking.delete(id); }
+  }
+  if (changed) paintSpeaking();
+}, 120);
+
+// ---------- WebRTC ----------
+function myState() {
+  return { voice: !!micStream, muted: micMuted, sharing: !!screenStream, deaf: deafened, ...extraState() };
+}
+
+function broadcastState() {
+  if (inCall()) send({ type: 'state', state: myState() });
+  callChanged();
+}
+
+function createPeer({ id, name, who }) {
+  closePeer(id);
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  const peer = {
+    id, name, pc,
+    key: who || id,
+    polite: String(myId) > String(id), // desempate para renegociação simultânea
+    makingOffer: false,
+    ignoreOffer: false,
+    state: {},
+    vol: loadVolume(who || name),
+    screenVol: loadVolume(`tela de ${who || name}`),
+    audios: new Set(),
+    signals: Promise.resolve(),
+  };
+  peers.set(id, peer);
+
+  pc.onicecandidate = (e) => {
+    if (e.candidate) sendSignal(id, { candidate: e.candidate });
+  };
+
+  pc.ondatachannel = (e) => sendFile(e.channel);
+
+  pc.onnegotiationneeded = async () => {
+    try {
+      peer.makingOffer = true;
+      await pc.setLocalDescription();
+      sendSignal(id, { description: pc.localDescription });
+    } catch (err) {
+      console.error('Erro na negociação:', err);
+    } finally {
+      peer.makingOffer = false;
+    }
+  };
+
+  pc.ontrack = (e) => {
+    const track = e.track;
+    if (track.kind === 'video') {
+      // Quem encerra a tela é o estado do participante (peer-state) ou a saída dele.
+      // `mute` não serve: também dispara quando a rede só engasga.
+      peer.screen = e.streams[0];
+      refreshStage();
+    } else if (track.kind === 'audio') {
+      const el = document.createElement('audio');
+      el.autoplay = true;
+      el.srcObject = e.streams[0] || new MediaStream([track]);
+      document.body.appendChild(el);
+      const a = { el, stream: el.srcObject };
+      peer.audios.add(a);
+      applyVolume(peer);
+      const drop = () => dropAudio(peer, a);
+      track.onended = drop;
+      // removeTrack do outro lado não dispara `ended`, só tira a trilha do stream
+      a.stream.addEventListener('removetrack', (ev) => { if (ev.track === track) drop(); });
+    }
+  };
+
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed') {
+      toast(`Sem conexão direta com ${peer.name}. Tentando de novo…`);
+      pc.restartIce();
+    }
+  };
+
+  // Trilhas locais já ativas (voz/tela) para quem acabou de entrar
+  if (micStream) for (const t of micStream.getAudioTracks()) pc.addTrack(t, micStream);
+  if (screenStream) addScreenTracks(pc);
+  offerAllFiles(id);
+  return peer;
+}
+
+function peerState(id, state) {
+  const peer = peers.get(id);
+  if (!peer) return;
+  peer.state = state || {};
+  if (!peer.state.sharing && peer.screen) { peer.screen = null; refreshStage(); }
+  callChanged();
+}
+
+const BITRATE = { '720-30': 2_500_000, '720-60': 4_000_000, '1080-30': 5_000_000, '1080-60': 8_000_000 };
+
+function quality() {
+  const [height, fps] = $('quality').value.split('-').map(Number);
+  return { height, fps, bitrate: BITRATE[$('quality').value] };
+}
+
+function captureLimits() {
+  const { height, fps } = quality();
+  // só `ideal`/`max`: getDisplayMedia rejeita `min` e `exact` com TypeError
+  return {
+    width: { max: height * 16 / 9 },
+    height: { max: height },
+    frameRate: { ideal: fps, max: fps },
+  };
+}
+
+function limitSender(sender) {
+  const { fps, bitrate } = quality();
+  const params = sender.getParameters();
+  if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+  params.encodings[0].maxBitrate = bitrate;
+  params.encodings[0].maxFramerate = fps;
+  // a resolução escolhida fica; se a rede ou o PC apertar, quem cede é o FPS
+  params.degradationPreference = 'maintain-resolution';
+  sender.setParameters(params).catch((err) => console.warn('Qualidade não aplicada:', err));
+}
+
+// Vale na hora, sem precisar compartilhar de novo
+async function changeQuality() {
+  localStorage.setItem('orbital-quality', $('quality').value);
+  if (!screenStream) return;
+  const track = screenStream.getVideoTracks()[0];
+  try { await track.applyConstraints(captureLimits()); } catch (err) { console.warn('Captura não ajustada:', err); }
+  for (const peer of peers.values()) {
+    for (const sender of peer.pc.getSenders()) if (sender.track === track) limitSender(sender);
+  }
+}
+
+function addScreenTracks(pc) {
+  for (const t of screenStream.getTracks()) {
+    const sender = pc.addTrack(t, screenStream);
+    if (t.kind === 'video') limitSender(sender);
+  }
+}
+
+function sendSignal(to, data) {
+  send({ type: 'signal', to, data });
+}
+
+// O WebRTC começa em ~300 kbps e a tela abre borrada (270p) por vários segundos.
+// O Chrome aceita uma banda inicial maior pelo SDP; se a rede não aguentar, ele reduz.
+function withStartBitrate({ type, sdp }) {
+  const hint = 'x-google-start-bitrate=3000';
+  const sections = sdp.split(/(?=^m=)/m).map((section) => {
+    if (!section.startsWith('m=video')) return section;
+    return section.replace(/^a=rtpmap:(\d+) (?:VP8|VP9|H264|AV1)\/90000\r\n/gm, (line, pt) => {
+      const hasFmtp = new RegExp(`^a=fmtp:${pt} `, 'm').test(section);
+      return hasFmtp ? line : `${line}a=fmtp:${pt} ${hint}\r\n`;
+    }).replace(/^(a=fmtp:\d+ (?!apt=|x-google)[^\r\n]*)/gm, `$1;${hint}`);
+  });
+  return { type, sdp: sections.join('') };
+}
+
+/// Um sinal por vez para cada pessoa: com uma resposta ainda sendo aplicada, a oferta seguinte
+/// pareceria colisão e seria descartada, e a tela ou a voz dela nunca apareceria.
+function handleSignal(from, data) {
+  const peer = peers.get(from);
+  if (!peer) return; // sobra de uma chamada que já acabou
+  if (data.file) { receiveOffer(from, peer, data.file); return; }
+  peer.signals = peer.signals.then(() => (peers.get(from) === peer ? applySignal(from, peer, data) : null));
+}
+
+async function applySignal(from, peer, data) {
+  const pc = peer.pc;
+  try {
+    if (data.description) {
+      const offerCollision = data.description.type === 'offer' &&
+        (peer.makingOffer || pc.signalingState !== 'stable');
+      peer.ignoreOffer = !peer.polite && offerCollision;
+      if (peer.ignoreOffer) return;
+      await pc.setRemoteDescription(withStartBitrate(data.description));
+      if (data.description.type === 'offer') {
+        await pc.setLocalDescription();
+        sendSignal(from, { description: pc.localDescription });
+      }
+    } else if (data.candidate) {
+      try { await pc.addIceCandidate(data.candidate); }
+      catch (err) { if (!peer.ignoreOffer) console.warn('ICE ignorado:', err); }
+    }
+  } catch (err) {
+    console.error('Erro ao processar sinalização:', err);
+  }
+}
+
+function closePeer(id) {
+  const peer = peers.get(id);
+  if (!peer) return;
+  peer.pc.close();
+  for (const a of [...peer.audios]) dropAudio(peer, a);
+  peers.delete(id);
+  refreshStage();
+}
+
+function closePeers() {
+  for (const id of [...peers.keys()]) closePeer(id);
+}
+
+/// Sai da voz de vez: solta microfone, tela e arquivos oferecidos.
+function endCall() {
+  stopShare();
+  closePeers();
+  stopMic();
+  sharedFiles.clear(); // a próxima chamada pode ter outras pessoas
+}
+
+// ---------- Telas ----------
+// Um quadro por tela aberta. Clicar numa delas a deixa grande; clicar de novo volta à grade.
+const tiles = new Map(); // id de quem compartilha ('eu' para a própria) -> { el, video, stats, frames, at }
+let focusedTile = null;
+
+function refreshStage() {
+  const open = new Map();
+  for (const [id, p] of peers) if (p.screen) open.set(id, p.screen);
+  if (screenStream) open.set('eu', screenStream);
+
+  for (const [id, tile] of tiles) {
+    if (open.get(id) !== tile.video.srcObject) { tile.video.srcObject = null; tile.el.remove(); tiles.delete(id); }
+  }
+  for (const [id, stream] of open) if (!tiles.has(id)) tiles.set(id, createTile(id, stream));
+
+  if (!tiles.has(focusedTile)) focusedTile = null;
+  clearInterval(statsTimer);
+  if (tiles.size) statsTimer = setInterval(updateStats, 2000);
+  callChanged();
+  layoutStage();
+}
+
+function createTile(id, stream) {
+  const peer = peers.get(id);
+  const el = document.createElement('div');
+  el.className = 'tile';
+  el.dataset.conn = peer ? id : myId;
+  el.innerHTML = `<video autoplay playsinline muted></video>
+    <div class="tile-label"><span class="live-tag">AO VIVO</span><span class="tile-name"></span><span class="stats"></span></div>
+    <div class="tile-actions"><button type="button" class="ibtn t-vol" title="Volume">${icon('vol')}</button><button type="button" class="ibtn t-full" title="Tela cheia">${icon('full')}</button></div>`;
+  const video = el.querySelector('video');
+  video.muted = true; // o som sai pelo <audio> do participante
+  video.srcObject = stream;
+  el.querySelector('.tile-name').textContent = peer ? peer.name : 'Sua tela';
+  const vol = el.querySelector('.t-vol');
+  if (peer) vol.onclick = () => openPerson(vol, peer.key, id);
+  else vol.remove();
+  const full = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen());
+  el.querySelector('.t-full').onclick = full;
+  video.ondblclick = full;
+  video.onclick = (e) => {
+    if (tiles.size < 2 || document.fullscreenElement || e.detail > 1) return;
+    focusedTile = focusedTile === id ? null : id;
+    layoutStage();
+  };
+  $('stage').appendChild(el);
+  return { el, video, stats: el.querySelector('.stats'), frames: null, at: 0 };
+}
+
+// Divisão que deixa cada quadro (16:9) maior no espaço que sobrou
+function bestColumns(n, box) {
+  const { clientWidth: w, clientHeight: h } = box;
+  let best = 1;
+  let bestWidth = 0;
+  for (let cols = 1; cols <= n; cols++) {
+    const width = Math.min(w / cols, (h / Math.ceil(n / cols)) * 16 / 9);
+    if (width > bestWidth) { bestWidth = width; best = cols; }
+  }
+  return best;
+}
+
+function layoutStage() {
+  const stage = $('stage');
+  stage.classList.toggle('focused', focusedTile !== null);
+  stage.style.setProperty('--cols', bestColumns(tiles.size, stage));
+  stage.style.setProperty('--side', Math.max(1, tiles.size - 1));
+  let column = 2;
+  for (const [id, tile] of tiles) {
+    const big = id === focusedTile;
+    tile.el.classList.toggle('big', big);
+    tile.el.style.gridColumn = focusedTile === null || big ? '' : String(column++);
+    tile.video.title = tiles.size < 2 ? '' : big ? 'Clique para voltar à grade' : 'Clique para ampliar';
+  }
+}
+
+function updateStats() {
+  for (const tile of tiles.values()) {
+    if (!tile.video.videoWidth) continue;
+    const frames = tile.video.getVideoPlaybackQuality().totalVideoFrames;
+    const now = performance.now();
+    const fps = tile.frames === null ? '' : ` · ${Math.max(0, Math.round((frames - tile.frames) * 1000 / (now - tile.at)))} FPS`;
+    tile.frames = frames;
+    tile.at = now;
+    tile.stats.textContent = `${tile.video.videoWidth}×${tile.video.videoHeight}${fps}`;
+  }
+}
+
+async function toggleShare() {
+  if (screenStream) { stopShare(); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    toast('Este navegador não compartilha tela. Use Chrome ou Edge no computador.');
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: captureLimits(),
+      audio: { restrictOwnAudio: true }, // sem devolver as vozes da própria chamada
+    });
+  } catch (err) {
+    toast(err && err.name === 'NotAllowedError'
+      ? 'Compartilhamento cancelado ou sem permissão.'
+      : 'Não foi possível capturar a tela neste dispositivo.');
+    return;
+  }
+  if (!inCall()) { for (const t of stream.getTracks()) t.stop(); return; } // saiu enquanto escolhia
+  screenStream = stream;
+  const track = stream.getVideoTracks()[0];
+  if (track) {
+    track.contentHint = 'motion';
+    track.onended = () => stopShare(); // parou pelo botão do navegador
+  }
+  for (const peer of peers.values()) addScreenTracks(peer.pc);
+  refreshStage();
+  broadcastState();
+}
+
+function stopShare() {
+  if (!screenStream) return;
+  const stream = screenStream;
+  screenStream = null;
+  removeTracks(stream);
+  refreshStage();
+  broadcastState();
+}
+
+function removeTracks(stream) {
+  for (const peer of peers.values()) {
+    for (const sender of peer.pc.getSenders()) {
+      if (sender.track && stream.getTracks().includes(sender.track)) peer.pc.removeTrack(sender);
+    }
+  }
+  for (const t of stream.getTracks()) t.stop();
+}
+
+// ---------- Voz ----------
+function setMuted(muted) {
+  micMuted = muted;
+  if (micStream) for (const t of micStream.getAudioTracks()) t.enabled = !muted;
+}
+
+async function startMic() {
+  if (micStream) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast('Microfone indisponível aqui. Use um site com HTTPS.');
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch (err) {
+    toast(err && err.name === 'NotAllowedError'
+      ? 'Sem permissão para o microfone. Libere no cadeado ao lado do endereço.'
+      : 'Não encontrei um microfone neste dispositivo.');
+    return;
+  }
+  if (!inCall() || micStream) { for (const t of stream.getTracks()) t.stop(); return; }
+  micStream = stream;
+  myMeter = null;
+  setMuted(micMuted || deafened);
+  for (const peer of peers.values()) for (const t of stream.getAudioTracks()) peer.pc.addTrack(t, stream);
+  broadcastState();
+}
+
+function stopMic() {
+  if (!micStream) return;
+  const stream = micStream;
+  micStream = null;
+  myMeter = null;
+  removeTracks(stream);
+  broadcastState();
+}
+
+function toggleMute() {
+  if (deafened) { toggleDeafen(); if (micMuted) setMuted(false); }
+  else setMuted(!micMuted);
+  broadcastState();
+}
