@@ -383,7 +383,12 @@ async fn me(State(app): State<Shared>, headers: HeaderMap) -> Json<Value> {
     Json(json!({ "login": app.google.is_some(), "user": user }))
 }
 
-async fn login(State(app): State<Shared>) -> Response {
+async fn login(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    // o Google volta sempre para o endereço principal, e o cookie precisa nascer nele
+    let host = headers.get(HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
+    if let Some(url) = app.google.as_ref().and_then(|g| g.elsewhere(host)) {
+        return (StatusCode::SEE_OTHER, [(LOCATION, url)]).into_response();
+    }
     match app.google.as_ref().map(auth::Google::start) {
         Some((url, started)) => {
             (StatusCode::SEE_OTHER, [(LOCATION, url), (SET_COOKIE, auth::set_cookie(auth::STATE, &started, 600))]).into_response()

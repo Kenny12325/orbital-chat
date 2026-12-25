@@ -72,6 +72,12 @@ impl Google {
         format!("{}/auth/callback", self.base)
     }
 
+    /// Endereço de login a usar quando a pessoa chegou por outro domínio.
+    pub fn elsewhere(&self, host: &str) -> Option<String> {
+        let main = self.base.split_once("://").map_or("", |(_, h)| h);
+        (host != main).then(|| format!("{}/auth/google", self.base))
+    }
+
     /// Devolve (endereço do Google, valor do cookie). O cookie HttpOnly guarda state, verifier e
     /// nonce: o retorno só vale no navegador que começou, e o servidor não acumula logins pendentes.
     pub fn start(&self) -> (String, String) {
@@ -166,6 +172,8 @@ mod tests {
         let (verifier, nonce) = started(&cookie, state).unwrap();
         assert!(url.contains(state) && url.contains(nonce) && url.contains(&hash(verifier)));
         assert!(!url.contains(verifier)); // só o hash vai para o Google
+        assert_eq!(g.elsewhere("x"), None);
+        assert_eq!(g.elsewhere("y").as_deref(), Some("https://x/auth/google"));
         for (c, s) in [("", ""), (&*cookie, "outro"), ("..", ""), (state, state)] {
             assert!(started(c, s).is_none());
         }
