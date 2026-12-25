@@ -1,0 +1,24 @@
+[package]
+name = "orbital-chat"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+getrandom = "0.3"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time"] }
+ureq = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

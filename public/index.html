@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Orbital Chat</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%232dd4bf%22 stroke-width=%222%22><circle cx=%2212%22 cy=%2212%22 r=%224%22 fill=%22%232dd4bf%22/><ellipse cx=%2212%22 cy=%2212%22 rx=%2211%22 ry=%225%22 transform=%22rotate(-30 12 12)%22/></svg>">
-<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/styles.css">
+<script src="/settings.js"></script>
 </head>
 <body>
   <svg hidden>
-    <symbol id="i-orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5" fill="currentColor"/><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-30 12 12)"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></symbol>
     <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M9 9v2a3 3 0 0 0 5 2M15 9V5a3 3 0 0 0-6-1M5 11a7 7 0 0 0 11 5.7M19 11a7 7 0 0 1-.6 2.8M12 18v4M3 3l18 18"/></symbol>
     <symbol id="i-screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
@@ -20,176 +20,105 @@
     <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></symbol>
     <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
     <symbol id="i-hash" viewBox="0 0 24 24"><path d="M9 3 7 21M17 3l-2 18M4 8h17M3 16h17"/></symbol>
-    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-hang" viewBox="0 0 24 24"><path d="M3 14.500c5-5 13-5 18 0l-2.500 2.500-3.500-2v-2.500a12 12 0 0 0-6 0V15l-3.500 2z"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M2.500 20a6.500 6.500 0 0 1 13 0M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500a6.500 6.500 0 0 1 3.500 5.500"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-5-5"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-reply" viewBox="0 0 24 24"><path d="M9 6 3 12l6 6M3 12h11a7 7 0 0 1 7 7"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+    <symbol id="i-get" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
   </svg>
 
   <section id="join-screen" class="join-screen">
     <div class="join-card">
-      <div class="join-brand"><span class="brand-mark"><svg class="i"><use href="#i-orbit"/></svg></span>
-        <h1>Orbital</h1>
-        <p>Chat, voz e tela com a sua turma. Seu login fica salvo neste aparelho.</p>
+      <img class="brand-mark" src="/logo.png" alt="" width="88" height="88">
+      <h1>Orbital</h1>
+      <p id="join-lead" class="lead">Chat, voz e tela com a sua turma.</p>
+      <div id="google" class="google" hidden>
+        <a class="btn google-btn" href="/auth/google"><svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#EA4335" d="M24 9.500c3.500 0 6.700 1.200 9.200 3.600l6.900-6.900C35.900 2.400 30.500 0 24 0 14.600 0 6.500 5.400 2.600 13.200l8 6.200C12.400 13.700 17.700 9.500 24 9.500z"/><path fill="#4285F4" d="M47 24.500c0-1.600-.2-3.100-.4-4.500H24v9h12.900c-.6 3-2.300 5.500-4.800 7.200l7.700 6C44.400 38 47 31.800 47 24.500z"/><path fill="#FBBC05" d="M10.500 28.600a14.500 14.500 0 0 1 0-9.200l-8-6.200a24 24 0 0 0 0 21.600l8-6.200z"/><path fill="#34A853" d="M24 48c6.500 0 11.900-2.100 15.900-5.800l-7.700-6c-2.200 1.500-4.900 2.300-8.200 2.300-6.300 0-11.600-4.200-13.500-9.900l-8 6.200C6.500 42.600 14.600 48 24 48z"/></svg>Entrar com o Google</a>
       </div>
-      <button id="btn-photo" type="button" class="photo" title="Escolher sua foto"></button>
-      <label>Seu nome
-        <input id="input-name" type="text" maxlength="40" autocomplete="name" placeholder="Como vão te chamar">
-      </label>
-      <label>Código da sala
-        <input id="input-room" type="text" maxlength="40" placeholder="Invente um e passe para os amigos" autocomplete="off">
-      </label>
-      <button id="btn-join" class="btn primary">Entrar na sala</button>
-      <p id="saved-login" class="hint" hidden></p>
-      <button id="btn-switch-account" type="button" class="btn ghost" hidden>Trocar de conta</button>
+      <form id="join-form" class="join-form">
+        <button id="btn-photo" type="button" class="photo" title="Escolher sua foto"></button>
+        <label>Seu nome<input id="input-name" type="text" maxlength="40" autocomplete="name" required></label>
+        <label>Código da sala<input id="input-room" type="text" maxlength="40" placeholder="Invente um e passe para os amigos" autocomplete="off" required></label>
+        <button id="btn-join" class="btn primary">Entrar na sala</button>
+      </form>
+      <button id="btn-code" type="button" class="link" hidden>Tenho só um código de sala</button>
       <p id="join-error" class="error" hidden></p>
-      <a class="download" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows<span></span></a>
+      <a class="download link" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows<span></span></a>
+      <a class="link" href="/privacidade">Privacidade</a>
     </div>
   </section>
 
   <section id="app" class="app" hidden>
     <nav class="rail" aria-label="Servidores">
-      <span class="rail-item active" title="Orbital"><svg class="i"><use href="#i-orbit"/></svg></span>
+      <button id="rail-home" type="button" class="rail-item active"><img src="/logo.png" alt=""></button>
       <span class="rail-sep"></span>
-      <span class="rail-item" title="Em breve"><svg class="i"><use href="#i-plus"/></svg></span>
+      <button id="rail-jump" type="button" class="rail-item" title="Ir para um canal (Ctrl+K)"><svg class="i"><use href="#i-search"/></svg></button>
+      <a class="rail-item download" href="/baixar/OrbitalChat.exe" title="Baixar para Windows" hidden><svg class="i"><use href="#i-get"/></svg></a>
     </nav>
 
-    <aside class="sidebar">
-      <header class="room-header">
-        <h2 id="room-title"></h2>
-        <span id="conn-status" class="status">conectando…</span>
-      </header>
-      <div class="channels">
-        <p class="channels-label">Canais de texto</p>
-        <span class="channel active"><svg class="i"><use href="#i-hash"/></svg>geral</span>
-        <p class="channels-label">Canais de voz</p>
-        <span class="channel"><svg class="i"><use href="#i-vol"/></svg>Órbita</span>
+    <aside id="sidebar" class="sidebar">
+      <button id="server-head" type="button" class="server-head"><strong id="server-name"></strong><svg class="i"><use href="#i-down"/></svg></button>
+      <nav id="tree" class="tree" aria-label="Canais"></nav>
+      <div id="voice-panel" class="voice-panel" hidden>
+        <div class="voice-row"><button id="voice-where" type="button" class="voice-where"><b></b><span></span></button>
+          <button id="btn-hang" type="button" class="ibtn hang" title="Sair da voz"><svg class="i"><use href="#i-hang"/></svg></button></div>
+        <button id="btn-voice" type="button" class="btn primary" hidden>Entrar na voz</button>
+        <div class="voice-row"><button id="btn-share" type="button" class="btn"></button>
+          <select id="quality" title="Qualidade da sua tela">
+            <option value="720-30">720p 30</option><option value="720-60">720p 60</option>
+            <option value="1080-30">1080p 30</option><option value="1080-60" selected>1080p 60</option>
+          </select></div>
       </div>
-      <button id="btn-settings-side" type="button" class="settings-side-btn"><svg class="i"><use href="#i-gear"/></svg><span>Configurações</span></button>
       <div class="user-panel">
-        <span id="my-avatar" class="avatar"></span>
-        <span class="user-meta"><strong id="my-name-label"></strong><small>login salvo</small></span>
-        <button id="btn-settings" type="button" class="vbtn" title="Configurações"><svg class="i"><use href="#i-gear"/></svg></button>
-      </div>
-      <div class="controls">
-        <label class="quality">Qualidade da tela
-          <select id="quality">
-            <option value="720-30">720p · 30 FPS</option>
-            <option value="720-60">720p · 60 FPS</option>
-            <option value="1080-30">1080p · 30 FPS</option>
-            <option value="1080-60" selected>1080p · 60 FPS</option>
-          </select>
-        </label>
-        <a class="download" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows<span></span></a>
+        <button id="btn-me" type="button" class="me"><span class="avatar"></span><span class="me-text"><b></b><span id="conn-status"></span></span></button>
+        <button id="btn-mic" type="button" class="ibtn"></button>
+        <button id="btn-deafen" type="button" class="ibtn"></button>
+        <button id="btn-gear" type="button" class="ibtn" title="Configurações"><svg class="i"><use href="#i-gear"/></svg></button>
       </div>
     </aside>
 
     <main class="main">
-      <header class="topbar"><svg class="i"><use href="#i-hash"/></svg><strong>geral</strong><span class="topbar-hint">Arraste arquivos para a janela para compartilhar</span></header>
-      <div id="stage" class="stage" hidden></div>
-      <div class="chat">
-        <div id="messages" class="messages" aria-live="polite"></div>
-        <form id="chat-form" class="chat-form">
-          <button id="btn-file" type="button" class="vbtn" title="Enviar arquivo (até 1 GB)"><svg class="i"><use href="#i-clip"/></svg></button>
-          <input id="chat-input" type="text" maxlength="2000" placeholder="Mensagem em #geral" autocomplete="off">
-          <button type="submit" class="btn primary send">Enviar</button>
-        </form>
-      </div>
-      <div class="callbar">
-        <button id="btn-mic" class="btn"><svg class="i"><use href="#i-mic"/></svg><span>Mutar microfone</span></button>
-        <button id="btn-share" class="btn"><svg class="i"><use href="#i-screen"/></svg><span>Compartilhar tela</span></button>
-        <button id="btn-deafen" class="btn"><svg class="i"><use href="#i-ear"/></svg><span>Silenciar todos</span></button>
-        <button id="btn-leave" class="btn danger"><svg class="i"><use href="#i-exit"/></svg><span>Sair da sala</span></button>
+      <header class="topbar">
+        <button id="btn-menu" type="button" class="ibtn only-small" title="Canais"><svg class="i"><use href="#i-menu"/></svg></button>
+        <svg class="i"><use id="top-icon" href="#i-hash"/></svg><strong id="top-name"></strong>
+        <span class="grow"></span>
+        <label id="search-box" class="search-box" hidden><input id="search" type="search" placeholder="Buscar" maxlength="100"><svg class="i"><use href="#i-search"/></svg></label>
+        <button id="btn-members" type="button" class="ibtn" title="Mostrar ou esconder pessoas"><svg class="i"><use href="#i-people"/></svg></button>
+      </header>
+      <div class="content">
+        <div id="center" class="center">
+          <div id="stage" class="stage" hidden></div>
+          <div id="callgrid" class="callgrid" hidden></div>
+          <div class="chat">
+            <div id="feeds" class="feeds"></div>
+            <button id="btn-latest" type="button" class="latest" hidden></button>
+            <div id="replying" class="replying" hidden><span></span><button type="button" class="ibtn" title="Cancelar resposta"><svg class="i"><use href="#i-x"/></svg></button></div>
+            <form id="chat-form" class="composer">
+              <button id="btn-file" type="button" class="ibtn" title="Enviar imagem ou arquivo"><svg class="i"><use href="#i-plus"/></svg></button>
+              <textarea id="chat-input" rows="1" maxlength="2000" autocomplete="off"></textarea>
+            </form>
+          </div>
+        </div>
+        <aside id="results" class="side results" hidden></aside>
+        <aside id="members" class="side members"></aside>
       </div>
     </main>
-
-    <aside class="members">
-      <p class="channels-label">Na sala</p>
-      <ul id="peer-list" class="peer-list"></ul>
-    </aside>
+    <button id="shade" type="button" class="shade" aria-label="Fechar" hidden></button>
   </section>
 
-
-<div id="settings-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
-    <div class="modal-card settings-card">
-      <header><h2 id="settings-title">⚙ Configurações</h2><button id="btn-settings-close" type="button" class="vbtn" title="Fechar">✕</button></header>
-      <nav class="settings-nav" aria-label="Seções das configurações">
-        <a href="#set-sec-voz">Voz e vídeo</a><a href="#set-sec-volumes">Volumes</a><a href="#set-sec-app">Aplicativo</a><a href="#set-sec-conta">Conta</a><a href="#set-sec-aparencia">Aparência</a>
-      </nav>
-      <section id="set-sec-voz">
-        <h3>Voz e vídeo</h3>
-        <label>Microfone
-          <select id="set-mic"><option value="">Padrão do sistema</option></select>
-        </label>
-        <label class="set-row"><span>Volume do microfone <output id="set-mic-vol-out">100%</output></span>
-          <input id="set-mic-vol" type="range" min="0" max="200" step="1" value="100">
-        </label>
-        <div class="mic-test"><span>Teste do microfone</span><div class="meter"><div id="mic-meter"></div></div></div>
-        <label>Fone de ouvido / saída
-          <select id="set-sink"><option value="">Padrão do sistema</option></select>
-        </label>
-        <p id="sink-note" class="hint"></p>
-        <label class="set-row"><span>Volume de saída <output id="set-out-vol-out">100%</output></span>
-          <input id="set-out-vol" type="range" min="0" max="200" step="1" value="100">
-        </label>
-        <label class="switch-row"><span>Supressão de ruído<small>Reduz ruído de fundo do microfone</small></span><input id="set-noise" type="checkbox" class="switch" checked></label>
-        <label class="switch-row"><span>Cancelamento de eco<small>Evita que os outros ouçam a própria voz</small></span><input id="set-echo" type="checkbox" class="switch" checked></label>
-        <label>Qualidade da tela compartilhada
-          <select id="set-quality">
-            <option value="720-30">720p · 30 FPS</option>
-            <option value="720-60">720p · 60 FPS</option>
-            <option value="1080-30">1080p · 30 FPS</option>
-            <option value="1080-60">1080p · 60 FPS</option>
-          </select>
-        </label>
-      </section>
-      <section id="set-sec-volumes">
-        <h3>Volumes</h3>
-        <label class="set-row"><span>Volume geral da call <output id="set-master-vol-out">100%</output></span>
-          <input id="set-master-vol" type="range" min="0" max="200" step="1" value="100">
-        </label>
-        <div id="set-people-volumes" class="people-volumes"><p class="hint">Entre numa sala para ajustar o volume de cada pessoa. Os controles também ficam na lista de membros.</p></div>
-      </section>
-      <section id="set-sec-app">
-        <h3>Aplicativo</h3>
-        <label class="switch-row"><span>Iniciar com o computador<small id="autostart-note">Vale no app instalado; a escolha fica salva aqui.</small></span><input id="set-autostart" type="checkbox" class="switch"></label>
-        <label class="switch-row"><span>Iniciar minimizado<small>Abrir direto na bandeja, sem mostrar a janela</small></span><input id="set-start-min" type="checkbox" class="switch"></label>
-        <label class="switch-row"><span>Fechar para a bandeja<small>Ao fechar a janela, o app continua na bandeja</small></span><input id="set-close-tray" type="checkbox" class="switch"></label>
-        <label class="switch-row"><span>Notificações<small>Avisar quando alguém entrar na sala</small></span><input id="set-notifications" type="checkbox" class="switch" checked></label>
-      </section>
-      <section id="set-sec-conta">
-        <h3>Conta</h3>
-        <div class="account-row"><span id="set-avatar" class="avatar"></span>
-          <label class="grow">Nome exibido<input id="set-name" type="text" maxlength="40" placeholder="Seu nome"></label>
-        </div>
-        <div class="btn-row">
-          <button id="btn-set-photo" type="button" class="btn">Trocar foto</button>
-          <button id="btn-set-save-name" type="button" class="btn primary">Salvar nome</button>
-        </div>
-        <p class="hint">Login básico salvo neste aparelho (nome e foto). Conta com senha exige servidor de contas, etapa futura.</p>
-        <button id="btn-logout" type="button" class="btn danger">Sair e trocar de conta</button>
-      </section>
-      <section id="set-sec-aparencia">
-        <h3>Aparência</h3>
-        <label>Tema
-          <select id="set-theme"><option value="dark">Escuro</option><option value="light">Claro</option></select>
-        </label>
-        <label class="set-row"><span>Zoom da interface <output id="set-zoom-out">100%</output></span>
-          <input id="set-zoom" type="range" min="80" max="130" step="5" value="100">
-        </label>
-      </section>
-      <p class="hint">Todas as escolhas ficam salvas neste aparelho e voltam ao abrir.</p>
-    </div>
-  </div>
-  <div id="capture-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="capture-title">
-    <div class="modal-card capture-card">
-      <header><h2 id="capture-title">Compartilhar tela</h2><button id="btn-capture-close" type="button" class="vbtn" title="Fechar">✕</button></header>
-      <p class="hint">Escolha uma tela ou janela. Captura nativa do app, fora do navegador.</p>
-      <div id="capture-grid" class="capture-grid"></div>
-    </div>
-  </div>
+  <dialog id="dlg" class="dlg"></dialog>
+  <div id="pop" class="pop" hidden></div>
   <input id="pick-photo" type="file" accept="image/*" hidden>
   <input id="pick-file" type="file" multiple hidden>
-  <div id="drop" class="drop" hidden>Solte para enviar à sala</div>
-  <div id="toast" class="toast" hidden></div>
-  <script src="app.js"></script>
+  <div id="drop" class="drop" hidden>Solte para enviar</div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/call.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,653 @@
+// Orbital Chat — página embutida no binário, sinalização WebSocket e, com o login do Google
+// configurado, um servidor permanente com canais e histórico.
+//
+// Dois modos convivem:
+// - sala por código: sem conta, só na memória (mesmo protocolo do server.js);
+// - servidor com login: só e-mails liberados, mensagens guardadas no SQLite.
+mod auth;
+mod db;
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use axum::{
+    body::Bytes,
+    extract::{
+        ws::{rejection::WebSocketUpgradeRejection, Message, Utf8Bytes, WebSocket, WebSocketUpgrade},
+        DefaultBodyLimit, FromRequestParts, Path, Query, State,
+    },
+    http::{
+        header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, LOCATION, ORIGIN, REFERRER_POLICY, SET_COOKIE, X_CONTENT_TYPE_OPTIONS},
+        request::Parts,
+        HeaderMap, StatusCode,
+    },
+    response::{AppendHeaders, Html, IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use db::{Db, User};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio::{sync::mpsc, time::timeout};
+
+const MAX_MESSAGE: usize = 96 * 1024; // SDP ou foto da sala por código; chat é cortado em 2000
+const MAX_IMAGE: usize = 1024 * 1024;
+const MAX_IMAGES_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
+const QUEUE: usize = 256; // mensagens pendentes por pessoa antes de descartar
+const PING_EVERY: Duration = Duration::from_secs(25);
+const DEAD_AFTER: Duration = Duration::from_secs(70);
+
+struct Conn {
+    tx: mpsc::Sender<Utf8Bytes>,
+    name: String,
+    /// Conta do servidor com login; vazio para quem entrou por código.
+    user: Option<User>,
+    /// "g:<código>" para sala avulsa, "v:<canal>" para canal de voz.
+    room: Option<String>,
+    state: Value,
+    guild: bool,
+}
+
+struct App {
+    conns: Mutex<HashMap<u64, Conn>>,
+    next_id: AtomicU64,
+    db: Db,
+    google: Option<auth::Google>,
+    images: String,
+    /// Nome do servidor com login, mostrado no topo dos canais.
+    title: String,
+}
+
+type Shared = Arc<App>;
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+impl App {
+    fn send_where(&self, msg: &Value, pick: impl Fn(u64, &Conn) -> bool) {
+        let text = Utf8Bytes::from(msg.to_string());
+        for (id, c) in self.conns.lock().unwrap().iter() {
+            if pick(*id, c) {
+                let _ = c.tx.try_send(text.clone());
+            }
+        }
+    }
+
+    fn to_room(&self, room: &str, msg: &Value, except: u64) {
+        self.send_where(msg, |id, c| id != except && c.room.as_deref() == Some(room));
+    }
+
+    fn to_guild(&self, msg: &Value) {
+        self.send_where(msg, |_, c| c.guild);
+    }
+
+    /// Quem está no servidor e em cada canal de voz.
+    fn roster(&self) {
+        let (mut online, mut voice) = (HashSet::new(), HashMap::<String, Vec<Value>>::new());
+        for (id, c) in self.conns.lock().unwrap().iter().filter(|(_, c)| c.guild) {
+            let Some(user) = &c.user else { continue };
+            online.insert(user.key());
+            if let Some(channel) = c.room.as_deref().and_then(|r| r.strip_prefix("v:")) {
+                let on = |k: &str| c.state[k] == true;
+                voice.entry(channel.into()).or_default().push(json!({ "id": id.to_string(), "who": user.key(),
+                    "muted": on("muted"), "voice": on("voice"), "sharing": on("sharing"), "deaf": on("deaf") }));
+            }
+        }
+        self.to_guild(&json!({ "type": "roster", "online": online, "voice": voice }));
+    }
+
+    fn enter_room(&self, id: u64, room: String, label: &str) {
+        self.leave_room(id);
+        let (name, who, peers) = {
+            let mut conns = self.conns.lock().unwrap();
+            let who = |c: &Conn| c.user.as_ref().map(User::key);
+            let peers: Vec<Value> = conns
+                .iter()
+                .filter(|(_, c)| c.room.as_deref() == Some(&room))
+                .map(|(id, c)| json!({ "id": id.to_string(), "name": c.name, "who": who(c) }))
+                .collect();
+            let Some(me) = conns.get_mut(&id) else { return };
+            me.room = Some(room.clone());
+            me.state = Value::Null;
+            (me.name.clone(), who(me), peers)
+        };
+        self.send_where(&json!({ "type": "joined", "id": id.to_string(), "room": label, "peers": peers }), |i, _| i == id);
+        let peer = json!({ "id": id.to_string(), "name": name, "who": who });
+        self.to_room(&room, &json!({ "type": "peer-joined", "peer": peer }), id);
+    }
+
+    fn leave_room(&self, id: u64) {
+        let left = {
+            let mut conns = self.conns.lock().unwrap();
+            conns.get_mut(&id).and_then(|c| c.room.take().map(|r| (r, c.name.clone())))
+        };
+        if let Some((room, name)) = left {
+            self.to_room(&room, &json!({ "type": "peer-left", "id": id.to_string(), "name": name }), id);
+        }
+    }
+
+    fn user(&self, headers: &HeaderMap) -> Option<User> {
+        let token = auth::cookie(headers, auth::SESSION)?;
+        self.db.session_user(&auth::hash(&token), now()).ok().flatten()
+    }
+
+    fn handle(&self, id: u64, msg: &Value) {
+        let (user, name, room, guild) = {
+            let conns = self.conns.lock().unwrap();
+            let Some(c) = conns.get(&id) else { return };
+            (c.user.clone(), c.name.clone(), c.room.clone(), c.guild)
+        };
+        match (msg["type"].as_str().unwrap_or_default(), user) {
+            ("join", _) if room.is_none() && !guild => {
+                let code = or(field(msg, "room", 40).to_lowercase(), "geral");
+                if let Some(c) = self.conns.lock().unwrap().get_mut(&id) {
+                    c.name = or(field(msg, "name", 40), "Sem nome");
+                    c.user = None;
+                }
+                self.enter_room(id, format!("g:{code}"), &code);
+            }
+            ("chat", _) => {
+                let text = field(msg, "text", 2000);
+                if let (Some(room), false, false) = (room, text.is_empty(), guild) {
+                    let chat = json!({ "type": "chat", "from": id.to_string(), "name": name, "text": text, "at": now() });
+                    self.to_room(&room, &chat, 0);
+                }
+            }
+            // offer/answer/ice repassados para uma pessoa da mesma sala
+            ("signal", _) => {
+                let to = msg["to"].as_str().and_then(|t| t.parse::<u64>().ok());
+                if let (Some(to), Some(room)) = (to, room) {
+                    let signal = json!({ "type": "signal", "from": id.to_string(), "data": msg["data"] });
+                    self.send_where(&signal, |i, c| i == to && c.room.as_deref() == Some(&room));
+                }
+            }
+            ("state", _) if msg["state"].is_object() => {
+                let Some(room) = room else { return };
+                if let Some(c) = self.conns.lock().unwrap().get_mut(&id) {
+                    c.state = msg["state"].clone();
+                }
+                self.to_room(&room, &json!({ "type": "peer-state", "id": id.to_string(), "state": msg["state"] }), id);
+                if guild {
+                    self.roster();
+                }
+            }
+            ("enter", Some(user)) if !guild && room.is_none() => {
+                let Ok((channels, people)) = self.db.overview() else { return };
+                if let Some(c) = self.conns.lock().unwrap().get_mut(&id) {
+                    c.guild = true;
+                }
+                self.to_guild(&person(&user, true)); // quem já estava aberto pode não conhecer a pessoa
+                let welcome = json!({ "type": "welcome", "conn": id.to_string(), "me": user.key(), "admin": user.admin, "title": self.title,
+                    "channels": channels, "people": people });
+                self.send_where(&welcome, |i, _| i == id);
+                self.roster();
+            }
+            ("voice", Some(_)) if guild => {
+                match msg["channel"].as_i64() {
+                    Some(ch) if self.db.channel_kind(ch).as_deref() == Some("voice") => {
+                        self.enter_room(id, format!("v:{ch}"), &ch.to_string());
+                    }
+                    _ => self.leave_room(id),
+                }
+                self.roster();
+            }
+            ("post", Some(user)) if guild => {
+                let (text, image) = (field(msg, "text", 2000), field(msg, "image", 64));
+                let image_ok = !image.is_empty() && image_type(&image).is_some();
+                let Some(ch) = msg["channel"].as_i64() else { return };
+                if (text.is_empty() && !image_ok) || self.db.channel_kind(ch).is_none() {
+                    return;
+                }
+                let mut extra = json!({});
+                if image_ok {
+                    extra["img"] = image.into();
+                }
+                if let Some(q) = msg["quote"].as_array().filter(|q| q.len() == 2) {
+                    let cut = |v: &Value, n| v.as_str().unwrap_or_default().chars().take(n).collect::<String>();
+                    extra["q"] = json!([cut(&q[0], 40), cut(&q[1], 160)]);
+                }
+                let extra = if extra == json!({}) { String::new() } else { extra.to_string() };
+                match self.db.post(ch, &user.key(), now(), &text, &extra) {
+                    Ok(m) => self.to_guild(&json!({ "type": "message", "message": m })),
+                    Err(e) => eprintln!("mensagem não gravada: {e}"),
+                }
+            }
+            ("delete", Some(user)) if guild => {
+                if let Some(mid) = msg["id"].as_i64() {
+                    if let Ok(Some(ch)) = self.db.delete(mid, &user) {
+                        self.to_guild(&json!({ "type": "deleted", "id": mid, "channel": ch }));
+                    }
+                }
+            }
+            ("profile", Some(mut user)) if guild => {
+                user.name = or(field(msg, "name", 40), &user.name);
+                let photo = field(msg, "photo", 64);
+                if image_type(&photo).is_some() {
+                    user.photo = photo;
+                }
+                if self.db.profile(&user).is_ok() {
+                    for c in self.conns.lock().unwrap().values_mut() {
+                        if c.user.as_ref().is_some_and(|u| u.id == user.id) {
+                            c.name = user.name.clone();
+                            c.user = Some(user.clone());
+                        }
+                    }
+                    self.to_guild(&person(&user, true));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn person(user: &User, member: bool) -> Value {
+    json!({ "type": "person", "key": user.key(), "name": user.name, "photo": user.photo, "member": member })
+}
+
+/// Texto do campo, sem espaços nas pontas e com no máximo `max` caracteres.
+fn field(msg: &Value, key: &str, max: usize) -> String {
+    msg[key].as_str().unwrap_or_default().trim().chars().take(max).collect()
+}
+
+fn or(text: String, default: &str) -> String {
+    if text.is_empty() { default.into() } else { text }
+}
+
+/// Limite de ritmo: `max` de uma vez, `rate` por segundo depois disso.
+struct Bucket {
+    max: f32,
+    rate: f32,
+    left: f32,
+    last: Instant,
+}
+
+impl Bucket {
+    fn new(max: f32, rate: f32) -> Self {
+        Bucket { max, rate, left: max, last: Instant::now() }
+    }
+
+    fn take(&mut self) -> bool {
+        self.left = (self.left + self.last.elapsed().as_secs_f32() * self.rate).min(self.max);
+        self.last = Instant::now();
+        let ok = self.left >= 1.0;
+        if ok {
+            self.left -= 1.0;
+        }
+        ok
+    }
+}
+
+async fn connection(socket: WebSocket, app: Shared, user: Option<User>) {
+    let id = app.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+    let (mut sink, mut stream) = socket.split();
+    let (tx, mut rx) = mpsc::channel::<Utf8Bytes>(QUEUE);
+    let name = user.as_ref().map_or(String::new(), |u| u.name.clone());
+    app.conns.lock().unwrap().insert(id, Conn { tx, name, user, room: None, state: Value::Null, guild: false });
+
+    // Termina sozinho quando a conexão sai de `conns` (o `tx` vive só lá).
+    let mut writer = tokio::spawn(async move {
+        let mut ping = tokio::time::interval(PING_EVERY);
+        loop {
+            let msg = tokio::select! {
+                m = rx.recv() => match m { Some(text) => Message::Text(text), None => break },
+                _ = ping.tick() => Message::Ping(Default::default()),
+            };
+            if sink.send(msg).await.is_err() {
+                break;
+            }
+        }
+        let _ = sink.close().await;
+    });
+
+    // Conversa: 20 de uma vez e 2 por segundo. Sinais da chamada: 400 e 40 por segundo.
+    let (mut talk, mut signals) = (Bucket::new(20.0, 2.0), Bucket::new(400.0, 40.0));
+    loop {
+        // O navegador responde aos pings sozinho; silêncio longo = conexão morta.
+        let frame = tokio::select! {
+            f = timeout(DEAD_AFTER, stream.next()) => f,
+            _ = &mut writer => break,
+        };
+        let Ok(Some(Ok(frame))) = frame else { break };
+        let Message::Text(text) = frame else { continue };
+        let Ok(msg) = serde_json::from_str::<Value>(&text) else { continue };
+        let bucket = if matches!(msg["type"].as_str(), Some("signal" | "state")) { &mut signals } else { &mut talk };
+        if !bucket.take() {
+            continue;
+        }
+        app.handle(id, &msg);
+    }
+    app.leave_room(id);
+    let gone = app.conns.lock().unwrap().remove(&id);
+    if gone.is_some_and(|c| c.guild) {
+        app.roster();
+    }
+    writer.abort();
+}
+
+// ---------- HTTP ----------
+
+/// Pedido vindo da própria página. Barra outro site de usar o cookie de quem está logado.
+fn same_origin(headers: &HeaderMap) -> bool {
+    let get = |h| headers.get(h).and_then(|v: &axum::http::HeaderValue| v.to_str().ok());
+    match (get(ORIGIN), get(HOST)) {
+        (Some(origin), Some(host)) => origin.split_once("://").is_some_and(|(_, o)| o == host),
+        _ => false,
+    }
+}
+
+/// Exige sessão válida; em rotas que mudam algo, também a mesma origem.
+struct Member(User);
+
+impl FromRequestParts<Shared> for Member {
+    type Rejection = StatusCode;
+    async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, StatusCode> {
+        if parts.method != "GET" && !same_origin(&parts.headers) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        app.user(&parts.headers).map(Member).ok_or(StatusCode::UNAUTHORIZED)
+    }
+}
+
+struct Admin;
+
+impl FromRequestParts<Shared> for Admin {
+    type Rejection = StatusCode;
+    async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, StatusCode> {
+        let Member(user) = Member::from_request_parts(parts, app).await?;
+        if user.admin { Ok(Admin) } else { Err(StatusCode::FORBIDDEN) }
+    }
+}
+
+const CSP: &str = "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; \
+    connect-src 'self' ws: wss:; style-src 'self'; object-src 'none'; base-uri 'none'; \
+    form-action 'self'; frame-ancestors 'none'";
+
+fn asset(mime: &'static str, body: impl Into<axum::body::Body>) -> Response {
+    let headers = [
+        (CONTENT_TYPE, mime),
+        (CACHE_CONTROL, "no-cache"),
+        (CONTENT_SECURITY_POLICY, CSP),
+        (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (REFERRER_POLICY, "no-referrer"),
+    ];
+    (headers, body.into()).into_response()
+}
+
+async fn index(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Response {
+    match ws {
+        Ok(ws) if same_origin(&headers) => {
+            let user = app.user(&headers);
+            ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| connection(socket, app, user))
+        }
+        Ok(_) => StatusCode::FORBIDDEN.into_response(),
+        // visita comum, sem pedido de WebSocket
+        Err(_) => asset("text/html; charset=utf-8", include_str!("../public/index.html")),
+    }
+}
+
+async fn me(State(app): State<Shared>, headers: HeaderMap) -> Json<Value> {
+    let user = app.user(&headers).map(|u| json!({ "key": u.key(), "name": u.name, "photo": u.photo, "admin": u.admin }));
+    Json(json!({ "login": app.google.is_some(), "user": user }))
+}
+
+async fn login(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    // o Google volta sempre para o endereço principal, e o cookie precisa nascer nele
+    let host = headers.get(HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
+    if let Some(url) = app.google.as_ref().and_then(|g| g.elsewhere(host)) {
+        return (StatusCode::SEE_OTHER, [(LOCATION, url)]).into_response();
+    }
+    match app.google.as_ref().map(auth::Google::start) {
+        Some((url, started)) => {
+            (StatusCode::SEE_OTHER, [(LOCATION, url), (SET_COOKIE, auth::set_cookie(auth::STATE, &started, 600))]).into_response()
+        }
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct Callback {
+    code: Option<String>,
+    state: Option<String>,
+}
+
+fn notice(status: StatusCode, title: &str, text: &str) -> Response {
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let page = format!(
+        "<!DOCTYPE html><html lang=pt-BR><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Orbital</title>\
+         <link rel=stylesheet href=/styles.css><section class=join-screen><div class=join-card><h1>{}</h1><p class=lead>{}</p>\
+         <a class='btn primary' href=/>Voltar</a></div></section>",
+        esc(title), esc(text)
+    );
+    (status, [(CONTENT_SECURITY_POLICY, CSP)], Html(page)).into_response()
+}
+
+async fn privacy() -> Response {
+    notice(
+        StatusCode::OK,
+        "Privacidade",
+        "Ao entrar com o Google, o Orbital recebe só seu nome, seu e-mail e o identificador da conta, usados para \
+         reconhecer você. Ficam guardados neste servidor, junto com as mensagens e imagens que você envia, visíveis \
+         apenas para as pessoas liberadas. Voz, tela e arquivos vão direto entre os participantes e não são gravados. \
+         Nada é vendido, usado em anúncios nem repassado. Para apagar seus dados, peça a quem administra o servidor.",
+    )
+}
+
+async fn callback(State(app): State<Shared>, headers: HeaderMap, Query(q): Query<Callback>) -> Response {
+    let fail = || notice(StatusCode::BAD_REQUEST, "Login não concluído", "Volte e tente entrar com o Google de novo.");
+    let (Some(code), Some(state)) = (q.code, q.state) else { return fail() };
+    let Some(started) = auth::cookie(&headers, auth::STATE) else { return fail() };
+    let worker = app.clone();
+    let who = tokio::task::spawn_blocking(move || worker.google.as_ref()?.finish(&started, &state, &code, now())).await;
+    let Ok(Some(who)) = who else { return fail() };
+    match app.db.login(&who.email, &who.sub, &who.name, now()) {
+        Ok(Some(member)) => {
+            let token = auth::random();
+            if app.db.new_session(&auth::hash(&token), member, now()).is_err() {
+                return fail();
+            }
+            let cookies = AppendHeaders([
+                (SET_COOKIE, auth::set_cookie(auth::SESSION, &token, 30 * 24 * 3600)),
+                (SET_COOKIE, auth::set_cookie(auth::STATE, "", 0)),
+            ]);
+            (StatusCode::SEE_OTHER, cookies, [(LOCATION, "/")]).into_response()
+        }
+        Ok(None) => notice(
+            StatusCode::FORBIDDEN,
+            "Falta liberar você",
+            &format!("O pedido de {} foi enviado a quem administra o servidor. Quando liberarem, entre de novo.", who.email),
+        ),
+        Err(e) => {
+            eprintln!("login: {e}");
+            fail()
+        }
+    }
+}
+
+async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    if !same_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(token) = auth::cookie(&headers, auth::SESSION) {
+        let _ = app.db.end_session(&auth::hash(&token));
+    }
+    ([(SET_COOKIE, auth::set_cookie(auth::SESSION, "", 0))], StatusCode::NO_CONTENT).into_response()
+}
+
+fn reply<T: Into<Value>>(r: rusqlite::Result<T>) -> Response {
+    match r {
+        Ok(v) => ([(CACHE_CONTROL, "no-store")], Json(v.into())).into_response(),
+        Err(e) => {
+            eprintln!("banco: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Page {
+    before: Option<i64>,
+    around: Option<i64>,
+}
+
+async fn history(State(app): State<Shared>, _: Member, Path(id): Path<i64>, Query(p): Query<Page>) -> Response {
+    reply(app.db.history(id, p.before, p.around))
+}
+
+#[derive(Deserialize)]
+struct Search {
+    q: String,
+}
+
+async fn search(State(app): State<Shared>, _: Member, Query(s): Query<Search>) -> Response {
+    let text: String = s.q.trim().chars().take(100).collect();
+    if text.chars().count() < 2 { reply(Ok(json!([]))) } else { reply(app.db.search(&text)) }
+}
+
+async fn members(State(app): State<Shared>, _: Admin) -> Response {
+    reply(app.db.admin_list())
+}
+
+#[derive(Deserialize)]
+struct Change {
+    email: String,
+    remove: bool,
+}
+
+async fn change_member(State(app): State<Shared>, _: Admin, Json(c): Json<Change>) -> Response {
+    let email = c.email.trim().to_lowercase();
+    if email.len() > 254 || !email.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.')) || email.contains(char::is_whitespace) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if !c.remove {
+        return reply(app.db.add_member(&email).and_then(|_| app.db.admin_list()));
+    }
+    if let Ok(Some(id)) = app.db.remove_member(&email) {
+        app.to_guild(&json!({ "type": "person-left", "key": format!("u{id}") }));
+        let gone: Vec<u64> = {
+            let conns = app.conns.lock().unwrap();
+            conns.iter().filter(|(_, c)| c.user.as_ref().is_some_and(|u| u.id == id)).map(|(id, _)| *id).collect()
+        };
+        for conn in gone {
+            app.leave_room(conn);
+            app.conns.lock().unwrap().remove(&conn);
+        }
+        app.roster();
+    }
+    reply(app.db.admin_list())
+}
+
+/// Nome de imagem guardada: 32 letras hexadecimais + extensão conhecida.
+fn image_type(name: &str) -> Option<&'static str> {
+    let (stem, ext) = name.split_once('.')?;
+    if stem.len() != 32 || !stem.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match ext {
+        "webp" => Some("image/webp"),
+        "jpg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+async fn upload(State(app): State<Shared>, _: Member, body: Bytes) -> Response {
+    let ext = match &body[..] {
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+        [0xFF, 0xD8, 0xFF, ..] => "jpg",
+        [b'G', b'I', b'F', b'8', ..] => "gif",
+        _ => return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
+    };
+    let used: u64 = std::fs::read_dir(&app.images)
+        .map(|d| d.flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum())
+        .unwrap_or(0);
+    if used + body.len() as u64 > MAX_IMAGES_TOTAL {
+        return StatusCode::INSUFFICIENT_STORAGE.into_response();
+    }
+    let hex: String = Sha256::digest(&body).iter().take(16).map(|b| format!("{b:02x}")).collect();
+    let name = format!("{hex}.{ext}");
+    match std::fs::write(format!("{}/{name}", app.images), &body) {
+        Ok(()) => Json(json!({ "name": name })).into_response(),
+        Err(e) => {
+            eprintln!("imagem não gravada: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+async fn image(State(app): State<Shared>, _: Member, Path(name): Path<String>) -> Response {
+    let Some(mime) = image_type(&name) else { return StatusCode::NOT_FOUND.into_response() };
+    match std::fs::read(format!("{}/{name}", app.images)) {
+        Ok(data) => {
+            let headers = [(CONTENT_TYPE, mime), (CACHE_CONTROL, "private, max-age=31536000, immutable"), (X_CONTENT_TYPE_OPTIONS, "nosniff")];
+            (headers, data).into_response()
+        }
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// App do Windows: lido do disco só na hora do download, para não ficar na RAM.
+async fn download() -> Response {
+    match std::fs::read("/baixar/OrbitalChat.exe") {
+        Ok(exe) => ([(CONTENT_TYPE, "application/vnd.microsoft.portable-executable")], exe).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let var = |k: &str, default: &str| std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or(default.into());
+    let port: u16 = var("PORT", "3000").parse().unwrap_or(3000);
+    let data = var("ORBITAL_DATA", "data");
+    let images = format!("{data}/img");
+    std::fs::create_dir_all(&images).expect("sem pasta de dados");
+    let db = Db::open(&format!("{data}/orbital.db"), &var("ORBITAL_ADMIN", "").trim().to_lowercase()).expect("banco não abriu");
+    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, title: var("ORBITAL_NOME", "Orbital") });
+
+    let js = |body: &'static str| get(move || async move { asset("text/javascript; charset=utf-8", body) });
+    let router = Router::new()
+        .route("/", get(index))
+        .route("/app.js", js(include_str!("../public/app.js")))
+        .route("/settings.js", js(include_str!("../public/settings.js")))
+        .route("/logo.png", get(|| async { asset("image/png", include_bytes!("../public/logo.png").as_slice()) }))
+        .route("/call.js", js(include_str!("../public/call.js")))
+        .route("/styles.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../public/styles.css")) }))
+        .route("/baixar/OrbitalChat.exe", get(download))
+        .route("/privacidade", get(privacy))
+        .route("/auth/google", get(login))
+        .route("/auth/callback", get(callback))
+        .route("/auth/logout", post(logout))
+        .route("/api/me", get(me))
+        .route("/api/channels/{id}/messages", get(history))
+        .route("/api/search", get(search))
+        .route("/api/members", get(members).post(change_member))
+        .route("/api/images", post(upload))
+        .route("/img/{name}", get(image))
+        .layer(DefaultBodyLimit::max(MAX_IMAGE))
+        .with_state(app);
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("porta ocupada");
+    println!("Orbital Chat rodando em http://localhost:{port}");
+    tokio::select! {
+        r = axum::serve(listener, router) => r.expect("servidor caiu"),
+        _ = shutdown() => {}
+    }
+}
+
+/// Como PID 1 no contêiner, sem isto o `docker stop` esperaria 10 s.
+async fn shutdown() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut term = signal(SignalKind::terminate()).expect("sinal");
+    tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+}

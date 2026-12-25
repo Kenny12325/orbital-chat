@@ -1,0 +1,9 @@
+.git
+node_modules
+target
+.env
+app/
+baixar/
+dados/
+data/
+*.db

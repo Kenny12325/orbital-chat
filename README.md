@@ -1,5 +1,7 @@
 # Orbital Chat — protótipo
 
+**No ar:** https://orbital.178-105-150-139.sslip.io
+
 Protótipo web estilo Discord, feito para testar com amigos: **chat de texto, chamada de voz e compartilhamento de tela** pedindo **1920×1080 a 60 FPS** (mínimo aceitável 1280×720). Sem contas, sem banco de dados: você entra com um nome e um código de sala combinado com os amigos.
 
 ## Como rodar localmente
@@ -82,14 +84,20 @@ public/app.js      cliente: chat, voz, tela, WebRTC
 package.json       dependência única do servidor Node: ws
 ```
 
-## Etapa 24/12/2026 — interface, login salvo e áudio
+## Servidor com login (opcional, só na versão Rust)
 
-- Nova interface estilo Discord com identidade Orbital (ciano), sobre o fork do Gapigo.
-- Login básico salvo no aparelho: nome e foto em `localStorage`, com "Trocar de conta" na entrada e "Sair e trocar de conta" nas configurações. Sem senha nesta etapa; conta com senha exige servidor de contas.
-- Ao entrar na sala, o microfone entra automaticamente junto (sem botão separado de entrar na voz); o botão vira mutar/desmutar.
-- Configurações (engrenagem no painel do usuário): escolher microfone e fone/saída, teste de nível do microfone, escolha salva e troca de microfone ao vivo. Saída usa `setSinkId` quando o navegador suporta.
-- Ícones candidatos do executável em `icones/` (3 opções PNG 1600×1600).
-- Executável: Electron foi descartado pelo Vitor. Alternativas sem Electron, aguardando escolha: Tauri (combina com o Rust já existente no fork: servidor em `src/main.rs` e app Win32/WebView2 em `app/`), manter/evoluir o app Win32+WebView2 atual, ou app nativo. Compartilhamento fora do HTML direto depende dessa escolha; hoje segue `getDisplayMedia` no navegador/WebView.
+Além da sala por código, o servidor pode ter canais e histórico guardados, com entrada só pela conta
+Google de quem foi liberado.
+
+1. No Google Cloud, crie um cliente OAuth do tipo "Aplicativo da Web" com o retorno
+   `https://SEU_DOMINIO/auth/callback`.
+2. No `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ORBITAL_ADMIN` (e-mail de quem administra) e
+   `ORBITAL_NOME` (nome do servidor).
+3. `mkdir dados && chown 65534 dados`, e suba o contêiner. Os outros e-mails são liberados na própria
+   tela, em "Pessoas e acessos".
+
+O segredo do Google e os tokens ficam só no servidor; o navegador recebe um cookie `HttpOnly` de sessão,
+e o banco guarda apenas o hash dele. Tirar alguém encerra as sessões da pessoa na hora.
 
 ## App desktop Tauri (`src-tauri/`)
 
@@ -122,40 +130,13 @@ Saída em `src-tauri/target/release/` (`orbital-chat-app.exe`) e instaladores
 NSIS/MSI em `src-tauri/target/release/bundle/`. Para desenvolver com recarga:
 `npm run app:dev`.
 
-### Captura nativa
+A captura nativa em `src-tauri/src/capture.rs` ainda não é chamada por esta interface: a tela é escolhida
+pelo seletor do WebView2.
 
-No app, "Compartilhar tela" abre o seletor próprio do Orbital (telas e
-janelas com miniatura), sem o seletor do navegador. O Rust captura os quadros
-com a crate `xcap` e emite JPEGs para a interface, que desenha num canvas e
-usa `canvas.captureStream()` como trilha WebRTC — sem áudio da tela nesta
-etapa. Limite honesto: JPEG quadro a quadro pesa na CPU e o teto prático fica
-em ~30 FPS; para 1080p60 de verdade, o próximo passo é codificar H.264 nativo
-(Media Foundation no Windows) e entregar a trilha pronta ao WebRTC. No
-navegador, o compartilhamento continua pelo `getDisplayMedia` (1080p60).
+## Configurações
 
-## Tela de configurações (24/12/2026)
+Abertas pela engrenagem: conta (nome e foto), voz e vídeo (microfone, volume e teste dele, redução de ruído,
+cancelamento de eco, fone ou caixa de som, volume geral, qualidade da tela), volume por pessoa, notificações
+e aparência (tema claro ou escuro e tamanho). Ficam salvas no aparelho, em `orbital-prefs`.
 
-Aberta pelo botão **Configurações** na barra lateral ou pela engrenagem no
-painel do usuário. Seções: **Voz e vídeo** (microfone, fone/saída, volume do
-microfone e de saída, teste com medidor, supressão de ruído, cancelamento de
-eco, qualidade da tela), **Volumes** (geral da call e por pessoa),
-**Aplicativo** (iniciar com o computador, iniciar minimizado, fechar para a
-bandeja, notificações), **Conta** (nome, foto, trocar de conta, sair) e
-**Aparência** (tema escuro/claro, zoom). Tudo salvo em `localStorage`
-(`orbital-settings`, `orbital-audio`, `orbital-vol-<nome>`) e reaplicado ao
-abrir, no navegador e no app Tauri.
-
-### Iniciar com o computador (autostart) — ponte pronta, falta o plugin
-
-A interface já salva a escolha e, rodando no Tauri, chama o comando
-`set_autostart { enabled }`. Para ativar de verdade no Windows, no build do
-app: adicionar a crate `tauri-plugin-autostart` ao `src-tauri/Cargo.toml`,
-registrar o plugin em `src-tauri/src/lib.rs`, expor o comando
-`set_autostart` chamando `enable()`/`disable()` do plugin (ou usar os
-comandos do próprio plugin com a permissão `autostart:default` em
-`capabilities/default.json`) e gerar o instalador. Sem isso, o interruptor
-apenas registra a intenção — ele não finge que já inicia com o Windows.
-"Iniciar minimizado" e "fechar para a bandeja" seguem o mesmo caminho:
-escolha salva na interface, comportamento aplicado no núcleo Rust
-(janela oculta na abertura / interceptar o fechamento para a bandeja) no
-build Windows.
+Iniciar com o Windows, abrir minimizado e fechar para a bandeja dependem de código no app e ainda não existem.
