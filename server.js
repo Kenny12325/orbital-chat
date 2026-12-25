@@ -97,6 +97,14 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    // Recursos sociais (menções já vão no chat; stickers, GIFs, soundboard,
+    // cargos e perfil): o servidor só repassa para a sala, com teto de tamanho.
+    if (msg.type === 'ext' && typeof msg.kind === 'string') {
+      if (JSON.stringify(msg.data || {}).length > 2_200_000) return;
+      broadcast(myRoom, { type: 'ext', from: myId, name: myName, kind: msg.kind.slice(0, 30), data: msg.data || {} }, myId);
+      return;
+    }
+
     // Estado (microfone ligado, compartilhando tela) para a lista de participantes
     if (msg.type === 'state') {
       broadcast(myRoom, { type: 'peer-state', id: myId, state: msg.state || {} }, myId);

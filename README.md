@@ -159,3 +159,37 @@ apenas registra a intenção — ele não finge que já inicia com o Windows.
 escolha salva na interface, comportamento aplicado no núcleo Rust
 (janela oculta na abertura / interceptar o fechamento para a bandeja) no
 build Windows.
+
+
+## Recursos sociais (24/12/2026)
+
+Sincronizado com a última build do fork do Gapigo (`c706e2e`: volume, tela
+ampliada e janelas estreitas) sem reescrever o código dele. Os recursos novos
+vivem em `public/features.js` + `public/features.css`, estendendo o cliente
+existente, e usam um canal `ext` que os servidores (Node, Rust e Tauri) apenas
+repassam para a sala, com teto de tamanho.
+
+1. **Menções** `@todos`/`@all` e `@usuário` com autocompletar ao digitar `@`,
+   destaque na mensagem, notificação do app e som para quem é marcado.
+2. **Emojis** no botão 😀 ao lado do campo de mensagem.
+3. **Soundboard**: subir áudios (até 1,5 MB), salvos neste aparelho; clicar
+   toca para todo mundo na call.
+4. **Stickers**: subir imagens (até 512 KB) que viram stickers salvos e são
+   enviados ao clicar, na mesma aba dos emojis.
+5. **Janela flutuante**: botão 🗗 em cada tela compartilhada abre
+   picture-in-picture por cima dos outros apps (navegador e executável
+   WebView2; depende de suporte do navegador/WebView).
+6. **Cargos** com cor, atribuídos por pessoa, agrupando a lista “Na sala” e
+   sincronizando com a turma. Sem servidor de contas, quem cria/edita é quem
+   estiver na sala; fica salvo neste aparelho.
+7. **Anexos** de mensagens, imagens, vídeos e arquivos pelo clipe, arrastar
+   ou colar (até 1 GB, direto entre os PCs).
+8. **Vídeos tocam no próprio chat** ao baixar (player embutido), e imagens
+   aparecem no cartão, sem sair do app.
+9. **Perfil estilo Discord**: foto em GIF animado e banner em foto ou GIF
+    (Configurações → Conta), com cartão de perfil ao clicar no nome/avatar.
+
+Limites honestos: stickers, sons, cargos e perfil ficam salvos
+neste aparelho (localStorage) e são enviados para a sala ao usar; não há
+servidor de contas ainda. Janela
+flutuante depende do picture-in-picture do navegador/WebView2 do executável.
