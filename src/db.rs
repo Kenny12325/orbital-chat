@@ -152,6 +152,10 @@ impl Db {
         Ok(id)
     }
 
+    pub fn email(&self, id: i64) -> Option<String> {
+        self.c().query_row("SELECT email FROM members WHERE id=?1", [id], |r| r.get(0)).ok()
+    }
+
     // ---------- conversa ----------
 
     pub fn overview(&self) -> Res<(Value, Value)> {
@@ -164,10 +168,10 @@ impl Db {
             })?
             .collect::<Res<_>>()?;
         let mut people = serde_json::Map::new();
-        let mut q = c.prepare("SELECT key,name,photo,EXISTS(SELECT 1 FROM members WHERE 'u'||id=key) FROM people")?;
+        let mut q = c.prepare("SELECT key,name,photo,EXISTS(SELECT 1 FROM members WHERE 'u'||id=key),EXISTS(SELECT 1 FROM members WHERE 'u'||id=key AND admin=1) FROM people")?;
         let mut rows = q.query([])?;
         while let Some(r) = rows.next()? {
-            people.insert(r.get(0)?, json!({ "name": r.get::<_, String>(1)?, "photo": r.get::<_, String>(2)?, "member": r.get::<_, bool>(3)? }));
+            people.insert(r.get(0)?, json!({ "name": r.get::<_, String>(1)?, "photo": r.get::<_, String>(2)?, "member": r.get::<_, bool>(3)?, "admin": r.get::<_, bool>(4)? }));
         }
         Ok((channels.into(), people.into()))
     }

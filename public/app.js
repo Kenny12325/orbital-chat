@@ -87,6 +87,7 @@ function deviceName(key, id) {
   return person(key).name + (open.length > 1 && at >= 0 ? ` (${at + 1})` : '');
 }
 
+const isAdmin = (key) => mode === 'guild' && !!people[key]?.admin;
 const peerName = (peer) => (mode === 'guild' ? deviceName(peer.key, peer.id) : peer.name);
 
 function avatar(key, { name, photo } = person(key)) {
@@ -318,6 +319,7 @@ function renderMembers() {
     const b = button('member', '', () => openPerson(b, key, id));
     b.append(avatar(key), el('span', 'vname', deviceName(key, id)));
     if (id) b.dataset.conn = id;
+    if (isAdmin(key)) { b.classList.add('admin'); b.insertAdjacentHTML('beforeend', icon('crown')); b.title = 'Administra o servidor'; }
     if (on) b.firstChild.classList.add('on');
     else b.classList.add('away');
     return b;
@@ -329,7 +331,9 @@ function renderMembers() {
   } else {
     const byName = (a, b) => person(a).name.localeCompare(person(b).name);
     const all = Object.keys(people).filter((k) => people[k].member || online.has(k)).sort(byName);
-    section('Online', all.flatMap((k) => (online.get(k) || []).map((id) => row(k, String(id), true))));
+    const here = (list) => list.flatMap((k) => (online.get(k) || []).map((id) => row(k, String(id), true)));
+    section('Administradores', here(all.filter(isAdmin)));
+    section('Online', here(all.filter((k) => !isAdmin(k))));
     section('Offline', all.filter((k) => !online.has(k)).map((k) => row(k, null, false)));
   }
   box.replaceChildren(...nodes);
@@ -347,7 +351,18 @@ function popover(anchor, ...content) {
   pop.style.top = `${Math.max(8, Math.min(a.top, innerHeight - h - 8)) / z}px`;
 }
 
+/// Pede um segundo clique antes de fazer.
+function sureButton(cls, text, sure, act) {
+  const b = button(cls, text, () => {
+    if (b.classList.contains('danger')) { act(); return; }
+    b.classList.add('danger');
+    b.textContent = sure;
+  });
+  return b;
+}
+
 function openPerson(anchor, key, id) {
+  const calling = Object.values(voiceRoster).flat().some((v) => v.id === id);
   if (key === myKey() && (!id || id === myId)) { openProfile(anchor); return; }
   const head = el('div', 'pop-head');
   head.append(avatar(key), el('b', '', deviceName(key, id)));
@@ -359,6 +374,13 @@ function openPerson(anchor, key, id) {
     nodes.push(el('p', 'hint', 'Só muda o que você ouve.'));
   } else {
     nodes.push(el('p', 'hint', 'O volume aparece aqui quando vocês estão na mesma chamada.'));
+  }
+  if (isAdmin(key)) head.insertAdjacentHTML('beforeend', icon('crown'));
+  if (admin && calling) {
+    nodes.push(sureButton('btn', 'Tirar da chamada', 'Tirar mesmo?', () => { send({ type: 'kick', conn: id }); closePopover(); }));
+  }
+  if (admin && people[key]?.member && !isAdmin(key)) {
+    nodes.push(sureButton('btn', 'Tirar do servidor', 'Tirar do servidor mesmo?', () => { send({ type: 'expel', key }); closePopover(); }));
   }
   popover(anchor, ...nodes);
 }
@@ -804,13 +826,7 @@ async function openAccess() {
       return row;
     };
     const act = (cls, label, email, remove) => button(cls, label, () => change(email, remove).then(paint, () => toast('Não deu certo. Confira o e-mail.')));
-    const remove = (email) => {
-      const b = button('btn small', 'Tirar', () => {
-        if (!b.classList.contains('danger')) { b.classList.add('danger'); b.textContent = 'Tirar mesmo?'; return; }
-        change(email, true).then(paint, () => toast('Não consegui tirar.'));
-      });
-      return b;
-    };
+    const remove = (email) => sureButton('btn small', 'Tirar', 'Tirar mesmo?', () => change(email, true).then(paint, () => toast('Não consegui tirar.')));
     const form = el('form', 'access-form');
     const input = el('textarea', 'field');
     input.rows = 2;
@@ -957,6 +973,10 @@ const handlers = {
     people[msg.key] = msg;
     if (msg.key === me) paintMe();
     callChanged();
+  },
+  kicked({ by }) {
+    hangUp();
+    toast(`${by} tirou você da chamada.`);
   },
   'person-left'(msg) {
     if (people[msg.key]) people[msg.key].member = false;

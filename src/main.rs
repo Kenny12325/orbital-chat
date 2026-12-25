@@ -135,6 +135,21 @@ impl App {
         self.to_room(&room, &json!({ "type": "peer-joined", "peer": peer }), id);
     }
 
+    /// Tira a pessoa do servidor e derruba as conexões dela na hora. Não vale para administradores.
+    fn expel(&self, email: &str) {
+        let Ok(Some(member)) = self.db.remove_member(email) else { return };
+        self.to_guild(&json!({ "type": "person-left", "key": format!("u{member}") }));
+        let gone: Vec<u64> = {
+            let conns = self.conns.lock().unwrap();
+            conns.iter().filter(|(_, c)| c.user.as_ref().is_some_and(|u| u.id == member)).map(|(id, _)| *id).collect()
+        };
+        for conn in gone {
+            self.leave_room(conn);
+            self.conns.lock().unwrap().remove(&conn);
+        }
+        self.roster();
+    }
+
     fn leave_room(&self, id: u64) {
         let left = {
             let mut conns = self.conns.lock().unwrap();
@@ -238,6 +253,22 @@ impl App {
                     }
                 }
             }
+            // só administradores: tirar um aparelho da chamada ou uma conta do servidor
+            ("kick", Some(user)) if guild && user.admin => {
+                let Some(conn) = msg["conn"].as_str().and_then(|c| c.parse::<u64>().ok()) else { return };
+                let in_call = self.conns.lock().unwrap().get(&conn).is_some_and(|c| c.guild && c.room.is_some());
+                if in_call {
+                    self.leave_room(conn);
+                    self.send_where(&json!({ "type": "kicked", "by": name }), |i, _| i == conn);
+                    self.roster();
+                }
+            }
+            ("expel", Some(user)) if guild && user.admin => {
+                let member = msg["key"].as_str().and_then(|k| k.strip_prefix('u')).and_then(|k| k.parse().ok());
+                if let Some(email) = member.and_then(|m| self.db.email(m)) {
+                    self.expel(&email);
+                }
+            }
             ("profile", Some(mut user)) if guild => {
                 user.name = or(field(msg, "name", 40), &user.name);
                 let photo = field(msg, "photo", 64);
@@ -260,7 +291,7 @@ impl App {
 }
 
 fn person(user: &User, member: bool) -> Value {
-    json!({ "type": "person", "key": user.key(), "name": user.name, "photo": user.photo, "member": member })
+    json!({ "type": "person", "key": user.key(), "name": user.name, "photo": user.photo, "member": member, "admin": user.admin })
 }
 
 /// Texto do campo, sem espaços nas pontas e com no máximo `max` caracteres.
@@ -544,18 +575,7 @@ async fn change_member(State(app): State<Shared>, _: Admin, Json(c): Json<Change
     if !c.remove {
         return reply(app.db.add_member(&email).and_then(|_| app.db.admin_list()));
     }
-    if let Ok(Some(id)) = app.db.remove_member(&email) {
-        app.to_guild(&json!({ "type": "person-left", "key": format!("u{id}") }));
-        let gone: Vec<u64> = {
-            let conns = app.conns.lock().unwrap();
-            conns.iter().filter(|(_, c)| c.user.as_ref().is_some_and(|u| u.id == id)).map(|(id, _)| *id).collect()
-        };
-        for conn in gone {
-            app.leave_room(conn);
-            app.conns.lock().unwrap().remove(&conn);
-        }
-        app.roster();
-    }
+    app.expel(&email);
     reply(app.db.admin_list())
 }
 

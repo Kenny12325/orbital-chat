@@ -35,6 +35,16 @@ cd app && ORBITAL_URL=https://seu.dominio/ RUSTFLAGS="-C target-feature=+crt-sta
 
 Ponha o `OrbitalChat.exe` em `baixar/` no servidor e o link aparece na tela de entrada para quem usa Windows.
 
+### App para Linux
+
+Uma janela própria do navegador que já existe no sistema (Chrome, Chromium, Brave ou Edge), com o mesmo login:
+
+```bash
+chromium --app=https://seu.dominio/
+```
+
+No Omarchy: `omarchy-webapp-install "Orbital Chat" https://seu.dominio/ https://seu.dominio/logo.png`.
+
 ### Arquivos
 
 Até 1 GB, direto de um PC para o outro pela conexão WebRTC. O servidor não recebe nem guarda nada; por isso quem envia precisa ficar na sala até o outro terminar.
