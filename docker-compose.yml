@@ -48,6 +48,7 @@ services:
     read_only: true
     tmpfs: ["/var/lib/coturn:uid=65534", "/var/tmp:uid=65534"]
     cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE] # o binário não abre sem ela
     security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
     logging: {driver: json-file, options: {max-size: 1m, max-file: "2"}}
@@ -65,8 +66,6 @@ services:
       - "--fingerprint"
       - "--stale-nonce=600"
       - "--no-tls"
-      - "--no-dtls"
-      - "--no-cli"
       - "--no-tcp-relay"
       - "--no-multicast-peers"
       - "--total-quota=200"
