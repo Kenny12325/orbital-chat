@@ -104,6 +104,8 @@ button { cursor: pointer; }
 /* Chat */
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .stage:not([hidden]) + .chat { flex: 0 0 38%; border-top: 1px solid var(--line); }
+/* tela ampliada: o chat encolhe para ela crescer de verdade */
+.stage.focused:not([hidden]) + .chat { flex-basis: 130px; }
 .messages { flex: 1; overflow-y: auto; padding: 20px 18px 8px; display: flex; flex-direction: column; }
 .msg { display: flex; gap: 14px; padding: 7px 10px; border-radius: 10px; }
 .msg:hover { background: rgb(255 255 255 / .025); }
@@ -130,7 +132,7 @@ button { cursor: pointer; }
 .callbar .btn { border-radius: 999px; padding: 11px 20px; box-shadow: 0 6px 18px rgb(0 0 0 / .35); }
 
 /* Membros */
-.members { width: 248px; flex: none; background: var(--sidebar); padding: 16px 10px; overflow-y: auto; }
+.members { width: 270px; flex: none; background: var(--sidebar); padding: 16px 10px; overflow-y: auto; }
 .members .channels-label { padding-top: 0; }
 .peer-list { list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .peer-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 7px 8px; border-radius: 10px; }
@@ -139,7 +141,7 @@ button { cursor: pointer; }
 .badges { display: flex; gap: 5px; color: var(--muted); }
 .badges .live { color: var(--green); }
 .volume { display: flex; align-items: center; gap: 6px; font-size: .8rem; color: var(--muted); }
-.peer-list .volume { flex: 0 0 100%; min-width: 0; padding-left: 46px; }
+.peer-list .volume { flex: 0 0 100%; min-width: 0; }
 .volume input { --pos: 50%; --fill: var(--accent); flex: 1; min-width: 0; width: 90px; height: 26px; margin: 0; background: none; cursor: pointer; appearance: none; }
 .volume.loud input { --fill: var(--red); }
 .volume input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(var(--text), var(--text)) 50% 0 / 2px 100% no-repeat, linear-gradient(90deg, var(--fill) var(--pos), #334155 var(--pos)); }
@@ -153,11 +155,14 @@ button { cursor: pointer; }
 .drop { position: fixed; inset: 14px; z-index: 40; display: grid; place-items: center; pointer-events: none; font-size: 1.3rem; font-weight: 600; background: rgb(10 14 19 / .9); border: 2px dashed var(--accent); border-radius: 18px; }
 .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 50; max-width: min(92vw, 520px); background: var(--text); color: var(--rail); padding: 11px 16px; border-radius: 10px; box-shadow: 0 12px 32px rgb(0 0 0 / .45); }
 
-@media (max-width: 1100px) { .members { width: 210px; } .sidebar { width: 210px; } }
-@media (max-width: 900px) { .members { display: none; } }
+@media (max-width: 1100px) { .members { width: 240px; } .sidebar { width: 190px; } }
+/* a lista de pessoas fica sempre: é nela que está o volume de cada um */
+@media (max-width: 900px) { .rail { display: none; } .sidebar { width: 160px; } .members { width: 225px; } .callbar .btn { padding: 10px 14px; font-size: .88rem; } }
+@media (min-width: 761px) and (max-width: 900px) { .members .volume output { display: none; } }
 @media (max-width: 760px) {
-  .rail { display: none; }
   .app { flex-direction: column; }
+  .members { order: 1; width: 100%; max-height: 132px; padding: 8px 12px; }
+  .main { order: 2; min-height: 0; }
   .sidebar { width: 100%; flex-direction: row; align-items: center; border-radius: 0; }
   .room-header { flex: 1; border-bottom: 0; box-shadow: none; padding: 10px 14px; }
   .channels { display: none; }
@@ -166,6 +171,10 @@ button { cursor: pointer; }
   .topbar-hint { display: none; }
   .stage { flex: none; height: 40dvh; }
   .stage:not([hidden]) + .chat { flex: 1; min-height: 0; }
-  .callbar .btn { padding: 10px 14px; font-size: .9rem; }
+  /* só ícones: em duas linhas os botões cobriam o campo de mensagem */
+  .callbar { padding: 8px; flex-wrap: nowrap; }
+  .callbar .btn { padding: 12px 18px; }
+  .callbar .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .stage.focused:not([hidden]) + .chat { flex-basis: 0; }
   .chat-form { margin: 4px 10px 10px; }
 }
