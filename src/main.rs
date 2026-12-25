@@ -64,6 +64,8 @@ struct App {
     db: Db,
     google: Option<auth::Google>,
     images: String,
+    /// Logins feitos no navegador que o app do Android ainda vai buscar (hash do bilhete).
+    tickets: Mutex<HashMap<String, auth::Ticket>>,
     /// Retransmissor (coturn): endereço e segredo em comum com ele.
     relay: Option<(String, String)>,
 }
@@ -651,15 +653,25 @@ async fn me(State(app): State<Shared>, headers: HeaderMap) -> Json<Value> {
     Json(json!({ "login": app.google.is_some(), "user": user }))
 }
 
-async fn login(State(app): State<Shared>, headers: HeaderMap) -> Response {
+#[derive(Deserialize)]
+struct FromApp {
+    app: Option<String>,
+}
+
+async fn login(State(app): State<Shared>, headers: HeaderMap, Query(from): Query<FromApp>) -> Response {
+    let challenge = from.app.filter(|c| auth::is_challenge(c));
     // o Google volta sempre para o endereço principal, e o cookie precisa nascer nele
     let host = headers.get(HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
     if let Some(url) = app.google.as_ref().and_then(|g| g.elsewhere(host)) {
+        let url = challenge.map_or(url.clone(), |c| format!("{url}?app={c}"));
         return (StatusCode::SEE_OTHER, [(LOCATION, url)]).into_response();
     }
+    // sem app, apaga o desafio que tenha sobrado de uma tentativa anterior
+    let from_app = challenge.map_or(auth::set_cookie(auth::APP, "", 0), |c| auth::set_cookie(auth::APP, &c, 600));
     match app.google.as_ref().map(auth::Google::start) {
         Some((url, started)) => {
-            (StatusCode::SEE_OTHER, [(LOCATION, url), (SET_COOKIE, auth::set_cookie(auth::STATE, &started, 600))]).into_response()
+            let cookies = AppendHeaders([(SET_COOKIE, auth::set_cookie(auth::STATE, &started, 600)), (SET_COOKIE, from_app)]);
+            (StatusCode::SEE_OTHER, cookies, [(LOCATION, url)]).into_response()
         }
         None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
@@ -693,6 +705,39 @@ async fn privacy() -> Response {
     )
 }
 
+/// Login pedido pelo app: o navegador só devolve um bilhete curto, de um uso.
+fn back_to_app(app: &App, challenge: String, member: i64) -> Response {
+    let ticket = auth::random();
+    let mut tickets = app.tickets.lock().unwrap();
+    tickets.retain(|_, t| t.alive(now()));
+    tickets.insert(auth::hash(&ticket), auth::Ticket::new(challenge, member, now()));
+    drop(tickets);
+    let page = format!(
+        "<!DOCTYPE html><html lang=pt-BR><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Orbital</title>\
+         <meta http-equiv=refresh content='0;url=orbital://entrar?t={ticket}'><link rel=stylesheet href=/styles.css>\
+         <section class=join-screen><div class=join-card><h1>Tudo certo</h1><p class=lead>Agora é só voltar para o app.</p>\
+         <a class='btn primary' href='orbital://entrar?t={ticket}'>Abrir o Orbital</a></div></section>"
+    );
+    let cookies = AppendHeaders([(SET_COOKIE, auth::set_cookie(auth::STATE, "", 0)), (SET_COOKIE, auth::set_cookie(auth::APP, "", 0))]);
+    (cookies, [(CONTENT_SECURITY_POLICY, CSP), (CACHE_CONTROL, "no-store"), (REFERRER_POLICY, "no-referrer")], Html(page)).into_response()
+}
+
+#[derive(Deserialize)]
+struct Exchange {
+    t: String,
+    v: String,
+}
+
+async fn app_session(State(app): State<Shared>, Query(q): Query<Exchange>) -> Response {
+    let ticket = app.tickets.lock().unwrap().remove(&auth::hash(&q.t));
+    let token = auth::random();
+    let ok = ticket.filter(|t| t.opens(&q.v, now())).is_some_and(|t| app.db.new_session(&auth::hash(&token), t.member, now()).is_ok());
+    if !ok {
+        return notice(StatusCode::BAD_REQUEST, "Login não concluído", "Volte e tente entrar com o Google de novo.");
+    }
+    (StatusCode::SEE_OTHER, [(LOCATION, "/"), (SET_COOKIE, &auth::set_cookie(auth::SESSION, &token, 30 * 24 * 3600))]).into_response()
+}
+
 async fn callback(State(app): State<Shared>, headers: HeaderMap, Query(q): Query<Callback>) -> Response {
     let fail = || notice(StatusCode::BAD_REQUEST, "Login não concluído", "Volte e tente entrar com o Google de novo.");
     let (Some(code), Some(state)) = (q.code, q.state) else { return fail() };
@@ -702,6 +747,9 @@ async fn callback(State(app): State<Shared>, headers: HeaderMap, Query(q): Query
     let Ok(Some(who)) = who else { return fail() };
     match app.db.login(&who.email, &who.sub, &who.name, now()) {
         Ok(Some(member)) => {
+            if let Some(challenge) = auth::cookie(&headers, auth::APP).filter(|c| auth::is_challenge(c)) {
+                return back_to_app(&app, challenge, member);
+            }
             let token = auth::random();
             if app.db.new_session(&auth::hash(&token), member, now()).is_err() {
                 return fail();
@@ -868,7 +916,7 @@ async fn main() {
     std::fs::create_dir_all(&images).expect("sem pasta de dados");
     let db = Db::open(&format!("{data}/orbital.db"), &var("ORBITAL_ADMIN", "").trim().to_lowercase(), &var("ORBITAL_NOME", "Orbital"), now()).expect("banco não abriu");
     let relay = Some((var("ORBITAL_RELE_IP", ""), var("ORBITAL_RELE_SEGREDO", ""))).filter(|(ip, secret)| !ip.is_empty() && !secret.is_empty());
-    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, relay });
+    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, tickets: Mutex::default(), relay });
 
     let js = |body: &'static str| get(move || async move { asset("text/javascript; charset=utf-8", body) });
     let router = Router::new()
@@ -883,6 +931,7 @@ async fn main() {
         .route("/privacidade", get(privacy))
         .route("/auth/google", get(login))
         .route("/auth/callback", get(callback))
+        .route("/auth/app", get(app_session))
         .route("/auth/logout", post(logout))
         .route("/api/me", get(me))
         .route("/api/channels/{id}/messages", get(history))

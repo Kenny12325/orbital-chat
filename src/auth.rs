@@ -10,6 +10,34 @@ use sha2::{Digest, Sha256};
 pub const SESSION: &str = "__Host-orbital";
 pub const STATE: &str = "__Host-orbital-login";
 
+/// Desafio do app do Android enquanto a pessoa entra pelo navegador.
+pub const APP: &str = "__Host-orbital-app";
+
+/// Um login feito no navegador à espera do app que o pediu.
+pub struct Ticket {
+    challenge: String,
+    pub member: i64,
+    until: i64,
+}
+
+impl Ticket {
+    pub fn new(challenge: String, member: i64, now: i64) -> Self {
+        Ticket { challenge, member, until: now + 120_000 }
+    }
+    pub fn alive(&self, now: i64) -> bool {
+        self.until > now
+    }
+    /// Só quem guarda o segredo que gerou o desafio troca o bilhete por sessão.
+    pub fn opens(&self, verifier: &str, now: i64) -> bool {
+        self.alive(now) && hash(verifier) == self.challenge
+    }
+}
+
+/// SHA-256 em base64url: 43 caracteres, sem nada que escape de um cookie.
+pub fn is_challenge(text: &str) -> bool {
+    text.len() == 43 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 pub struct Google {
     id: String,
     secret: String,
@@ -172,6 +200,18 @@ mod tests {
         ] {
             assert!(claims(&jwt(|c| c[campo] = valor.clone()), "app", "n", 1).is_none(), "{campo}");
         }
+    }
+
+    #[test]
+    fn bilhete_so_abre_no_aparelho_que_pediu() {
+        let segredo = random();
+        assert!(is_challenge(&hash(&segredo)));
+        for ruim in ["", "curto", &"a;".repeat(22)[..43]] {
+            assert!(!is_challenge(ruim));
+        }
+        let t = Ticket::new(hash(&segredo), 7, 1000);
+        assert!(t.opens(&segredo, 1000) && !t.opens("outro", 1000));
+        assert!(!t.opens(&segredo, 1000 + 120_000));
     }
 
     #[test]
