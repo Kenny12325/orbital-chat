@@ -354,3 +354,5 @@ select.field option { background: var(--side); color: var(--text); }
   .set-close { top: 13px; right: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.rail-item.rail-jogo{font-size:22px;text-decoration:none;display:grid;place-items:center}
