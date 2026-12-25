@@ -17,7 +17,6 @@ services:
       ORBITAL_NOME: "${ORBITAL_NOME:-Orbital}"
       ORBITAL_URL: "https://${ORBITAL_DOMINIO}"
       ORBITAL_ADMIN: "${ORBITAL_ADMIN:-}" # e-mail do Google de quem administra
-      ORBITAL_ABERTO_ATE: "${ORBITAL_ABERTO_ATE:-0}" # até esta hora (date +%s), aceita sozinho quem entrar
       # sem estes dois, só existe a sala por código
       GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
       GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"

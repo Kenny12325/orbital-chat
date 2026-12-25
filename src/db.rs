@@ -46,7 +46,6 @@ impl Db {
             CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT,channel INTEGER NOT NULL,author TEXT NOT NULL,ts INTEGER NOT NULL,text TEXT NOT NULL,extra TEXT NOT NULL DEFAULT '');
             CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel,id);
             CREATE TABLE IF NOT EXISTS members(id INTEGER PRIMARY KEY AUTOINCREMENT,email TEXT NOT NULL UNIQUE,sub TEXT UNIQUE,admin INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE IF NOT EXISTS removed(email TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS requests(email TEXT PRIMARY KEY,name TEXT NOT NULL,ts INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,member INTEGER NOT NULL,expires INTEGER NOT NULL);",
         )?;
@@ -70,17 +69,8 @@ impl Db {
 
     /// Libera quem está na lista. O `sub` do Google fica preso ao e-mail no primeiro acesso,
     /// então um e-mail reciclado por outra conta não herda a vaga.
-    /// Com `open`, quem ainda não está na lista entra nela (até 50 pessoas), menos quem já foi tirado.
-    pub fn login(&self, email: &str, sub: &str, name: &str, now: i64, open: bool) -> Res<Option<i64>> {
+    pub fn login(&self, email: &str, sub: &str, name: &str, now: i64) -> Res<Option<i64>> {
         let c = self.c();
-        if open {
-            c.execute(
-                "INSERT OR IGNORE INTO members(email) SELECT ?1 WHERE (SELECT count(*) FROM members)<50
-                 AND NOT EXISTS(SELECT 1 FROM removed WHERE email=?1)",
-                [email],
-            )?;
-            c.execute("DELETE FROM requests WHERE email IN (SELECT email FROM members)", [])?;
-        }
         let found: Option<(i64, Option<String>)> = c
             .query_row("SELECT id,sub FROM members WHERE email=?1", [email], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
@@ -146,7 +136,6 @@ impl Db {
         let c = self.c();
         c.execute("INSERT OR IGNORE INTO members(email) VALUES(?1)", [email])?;
         c.execute("DELETE FROM requests WHERE email=?1", [email])?;
-        c.execute("DELETE FROM removed WHERE email=?1", [email])?;
         Ok(())
     }
 
@@ -154,7 +143,6 @@ impl Db {
     pub fn remove_member(&self, email: &str) -> Res<Option<i64>> {
         let c = self.c();
         c.execute("DELETE FROM requests WHERE email=?1", [email])?;
-        c.execute("INSERT OR IGNORE INTO removed SELECT ?1 WHERE NOT EXISTS(SELECT 1 FROM members WHERE email=?1 AND admin=1)", [email])?;
         let id: Option<i64> =
             c.query_row("SELECT id FROM members WHERE email=?1 AND admin=0", [email], |r| r.get(0)).optional()?;
         if let Some(id) = id {
@@ -246,35 +234,5 @@ impl Db {
         self.c()
             .execute("UPDATE people SET name=?1,photo=?2 WHERE key=?3", params![user.name, user.photo, user.key()])
             .map(|_| ())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn entrada_aberta() {
-        let path = std::env::temp_dir().join(format!("orbital-teste-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let db = Db::open(path.to_str().unwrap(), "dono@example.com").unwrap();
-        assert_eq!(db.login("a@example.com", "1", "A", 0, false).unwrap(), None);
-        let id = db.login("a@example.com", "1", "A", 0, true).unwrap();
-        assert!(id.is_some());
-        assert_eq!(db.admin_list().unwrap()["requests"].as_array().unwrap().len(), 0);
-        // depois de fechar, quem entrou continua e gente nova só pede
-        assert_eq!(db.login("a@example.com", "1", "A", 0, false).unwrap(), id);
-        assert_eq!(db.login("b@example.com", "2", "B", 0, false).unwrap(), None);
-        // outra conta com o mesmo e-mail e quem foi tirado ficam de fora
-        assert_eq!(db.login("a@example.com", "9", "A", 0, true).unwrap(), None);
-        db.remove_member("a@example.com").unwrap();
-        assert_eq!(db.login("a@example.com", "1", "A", 0, true).unwrap(), None);
-        db.add_member("a@example.com").unwrap();
-        assert!(db.login("a@example.com", "1", "A", 0, true).unwrap().is_some());
-        for i in 0..60 {
-            db.login(&format!("c{i}@example.com"), &format!("c{i}"), "C", 0, true).unwrap();
-        }
-        assert_eq!(db.admin_list().unwrap()["members"].as_array().unwrap().len(), 50);
-        std::fs::remove_file(path).unwrap();
     }
 }
