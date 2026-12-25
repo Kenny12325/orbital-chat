@@ -20,6 +20,7 @@
     <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></symbol>
     <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
     <symbol id="i-hash" viewBox="0 0 24 24"><path d="M9 3 7 21M17 3l-2 18M4 8h17M3 16h17"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   </svg>
 
@@ -27,7 +28,7 @@
     <div class="join-card">
       <div class="join-brand"><span class="brand-mark"><svg class="i"><use href="#i-orbit"/></svg></span>
         <h1>Orbital</h1>
-        <p>Chat, voz e tela com a sua turma — sem conta, só um código de sala.</p>
+        <p>Chat, voz e tela com a sua turma. Seu login fica salvo neste aparelho.</p>
       </div>
       <button id="btn-photo" type="button" class="photo" title="Escolher sua foto"></button>
       <label>Seu nome
@@ -37,6 +38,8 @@
         <input id="input-room" type="text" maxlength="40" placeholder="Invente um e passe para os amigos" autocomplete="off">
       </label>
       <button id="btn-join" class="btn primary">Entrar na sala</button>
+      <p id="saved-login" class="hint" hidden></p>
+      <button id="btn-switch-account" type="button" class="btn ghost" hidden>Trocar de conta</button>
       <p id="join-error" class="error" hidden></p>
       <a class="download" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows<span></span></a>
     </div>
@@ -59,6 +62,12 @@
         <span class="channel active"><svg class="i"><use href="#i-hash"/></svg>geral</span>
         <p class="channels-label">Canais de voz</p>
         <span class="channel"><svg class="i"><use href="#i-vol"/></svg>Órbita</span>
+      </div>
+      <button id="btn-settings-side" type="button" class="settings-side-btn"><svg class="i"><use href="#i-gear"/></svg><span>Configurações</span></button>
+      <div class="user-panel">
+        <span id="my-avatar" class="avatar"></span>
+        <span class="user-meta"><strong id="my-name-label"></strong><small>login salvo</small></span>
+        <button id="btn-settings" type="button" class="vbtn" title="Configurações"><svg class="i"><use href="#i-gear"/></svg></button>
       </div>
       <div class="controls">
         <label class="quality">Qualidade da tela
@@ -85,7 +94,7 @@
         </form>
       </div>
       <div class="callbar">
-        <button id="btn-mic" class="btn"><svg class="i"><use href="#i-mic"/></svg><span>Entrar na voz</span></button>
+        <button id="btn-mic" class="btn"><svg class="i"><use href="#i-mic"/></svg><span>Mutar microfone</span></button>
         <button id="btn-share" class="btn"><svg class="i"><use href="#i-screen"/></svg><span>Compartilhar tela</span></button>
         <button id="btn-deafen" class="btn"><svg class="i"><use href="#i-ear"/></svg><span>Silenciar todos</span></button>
         <button id="btn-leave" class="btn danger"><svg class="i"><use href="#i-exit"/></svg><span>Sair da sala</span></button>
@@ -98,6 +107,85 @@
     </aside>
   </section>
 
+
+<div id="settings-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card settings-card">
+      <header><h2 id="settings-title">⚙ Configurações</h2><button id="btn-settings-close" type="button" class="vbtn" title="Fechar">✕</button></header>
+      <nav class="settings-nav" aria-label="Seções das configurações">
+        <a href="#set-sec-voz">Voz e vídeo</a><a href="#set-sec-volumes">Volumes</a><a href="#set-sec-app">Aplicativo</a><a href="#set-sec-conta">Conta</a><a href="#set-sec-aparencia">Aparência</a>
+      </nav>
+      <section id="set-sec-voz">
+        <h3>Voz e vídeo</h3>
+        <label>Microfone
+          <select id="set-mic"><option value="">Padrão do sistema</option></select>
+        </label>
+        <label class="set-row"><span>Volume do microfone <output id="set-mic-vol-out">100%</output></span>
+          <input id="set-mic-vol" type="range" min="0" max="200" step="1" value="100">
+        </label>
+        <div class="mic-test"><span>Teste do microfone</span><div class="meter"><div id="mic-meter"></div></div></div>
+        <label>Fone de ouvido / saída
+          <select id="set-sink"><option value="">Padrão do sistema</option></select>
+        </label>
+        <p id="sink-note" class="hint"></p>
+        <label class="set-row"><span>Volume de saída <output id="set-out-vol-out">100%</output></span>
+          <input id="set-out-vol" type="range" min="0" max="200" step="1" value="100">
+        </label>
+        <label class="switch-row"><span>Supressão de ruído<small>Reduz ruído de fundo do microfone</small></span><input id="set-noise" type="checkbox" class="switch" checked></label>
+        <label class="switch-row"><span>Cancelamento de eco<small>Evita que os outros ouçam a própria voz</small></span><input id="set-echo" type="checkbox" class="switch" checked></label>
+        <label>Qualidade da tela compartilhada
+          <select id="set-quality">
+            <option value="720-30">720p · 30 FPS</option>
+            <option value="720-60">720p · 60 FPS</option>
+            <option value="1080-30">1080p · 30 FPS</option>
+            <option value="1080-60">1080p · 60 FPS</option>
+          </select>
+        </label>
+      </section>
+      <section id="set-sec-volumes">
+        <h3>Volumes</h3>
+        <label class="set-row"><span>Volume geral da call <output id="set-master-vol-out">100%</output></span>
+          <input id="set-master-vol" type="range" min="0" max="200" step="1" value="100">
+        </label>
+        <div id="set-people-volumes" class="people-volumes"><p class="hint">Entre numa sala para ajustar o volume de cada pessoa. Os controles também ficam na lista de membros.</p></div>
+      </section>
+      <section id="set-sec-app">
+        <h3>Aplicativo</h3>
+        <label class="switch-row"><span>Iniciar com o computador<small id="autostart-note">Vale no app instalado; a escolha fica salva aqui.</small></span><input id="set-autostart" type="checkbox" class="switch"></label>
+        <label class="switch-row"><span>Iniciar minimizado<small>Abrir direto na bandeja, sem mostrar a janela</small></span><input id="set-start-min" type="checkbox" class="switch"></label>
+        <label class="switch-row"><span>Fechar para a bandeja<small>Ao fechar a janela, o app continua na bandeja</small></span><input id="set-close-tray" type="checkbox" class="switch"></label>
+        <label class="switch-row"><span>Notificações<small>Avisar quando alguém entrar na sala</small></span><input id="set-notifications" type="checkbox" class="switch" checked></label>
+      </section>
+      <section id="set-sec-conta">
+        <h3>Conta</h3>
+        <div class="account-row"><span id="set-avatar" class="avatar"></span>
+          <label class="grow">Nome exibido<input id="set-name" type="text" maxlength="40" placeholder="Seu nome"></label>
+        </div>
+        <div class="btn-row">
+          <button id="btn-set-photo" type="button" class="btn">Trocar foto</button>
+          <button id="btn-set-save-name" type="button" class="btn primary">Salvar nome</button>
+        </div>
+        <p class="hint">Login básico salvo neste aparelho (nome e foto). Conta com senha exige servidor de contas, etapa futura.</p>
+        <button id="btn-logout" type="button" class="btn danger">Sair e trocar de conta</button>
+      </section>
+      <section id="set-sec-aparencia">
+        <h3>Aparência</h3>
+        <label>Tema
+          <select id="set-theme"><option value="dark">Escuro</option><option value="light">Claro</option></select>
+        </label>
+        <label class="set-row"><span>Zoom da interface <output id="set-zoom-out">100%</output></span>
+          <input id="set-zoom" type="range" min="80" max="130" step="5" value="100">
+        </label>
+      </section>
+      <p class="hint">Todas as escolhas ficam salvas neste aparelho e voltam ao abrir.</p>
+    </div>
+  </div>
+  <div id="capture-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="capture-title">
+    <div class="modal-card capture-card">
+      <header><h2 id="capture-title">Compartilhar tela</h2><button id="btn-capture-close" type="button" class="vbtn" title="Fechar">✕</button></header>
+      <p class="hint">Escolha uma tela ou janela. Captura nativa do app, fora do navegador.</p>
+      <div id="capture-grid" class="capture-grid"></div>
+    </div>
+  </div>
   <input id="pick-photo" type="file" accept="image/*" hidden>
   <input id="pick-file" type="file" multiple hidden>
   <div id="drop" class="drop" hidden>Solte para enviar à sala</div>
