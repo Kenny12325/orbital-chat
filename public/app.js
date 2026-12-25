@@ -241,7 +241,14 @@ async function downloadFile(file, card, btn) {
       await writes;
       if (error) throw error;
       if (disk) await disk.close();
-      else {
+      // Vídeo e imagem tocam/mostram no próprio chat, sem sair do app.
+      if (!disk && /\.(mp4|webm|mov|m4v|png|jpe?g|gif|webp)$/i.test(file.name)) {
+        const url = URL.createObjectURL(new Blob(parts));
+        const media = /\.(png|jpe?g|gif|webp)$/i.test(file.name)
+          ? Object.assign(document.createElement('img'), { className: 'media-img', src: url, alt: file.name })
+          : Object.assign(document.createElement('video'), { src: url, controls: true, playsInline: true });
+        card.appendChild(media);
+      } else if (!disk) {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob(parts));
         a.download = file.name;
