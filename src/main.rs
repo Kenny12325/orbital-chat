@@ -8,7 +8,7 @@ mod auth;
 mod db;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -101,10 +101,11 @@ impl App {
 
     /// Quem está no servidor e em cada canal de voz.
     fn roster(&self) {
-        let (mut online, mut voice) = (HashSet::new(), HashMap::<String, Vec<Value>>::new());
+        // online: conta -> conexões abertas, da mais antiga para a mais nova
+        let (mut online, mut voice) = (HashMap::<String, BTreeSet<u64>>::new(), HashMap::<String, Vec<Value>>::new());
         for (id, c) in self.conns.lock().unwrap().iter().filter(|(_, c)| c.guild) {
             let Some(user) = &c.user else { continue };
-            online.insert(user.key());
+            online.entry(user.key()).or_default().insert(*id);
             if let Some(channel) = c.room.as_deref().and_then(|r| r.strip_prefix("v:")) {
                 let on = |k: &str| c.state[k] == true;
                 voice.entry(channel.into()).or_default().push(json!({ "id": id.to_string(), "who": user.key(),

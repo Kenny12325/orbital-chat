@@ -17,7 +17,7 @@ let canLogin = false;
 let title = 'Orbital';
 let channels = [];
 let people = {}; // chave -> { name, photo, member }
-let online = new Set();
+let online = new Map(); // conta -> conexões abertas (uma por aparelho)
 let voiceRoster = {}; // canal -> pessoas (guild)
 let view = null; // canal na tela
 let voiceChannel = null; // canal de voz em que estou (guild)
@@ -79,6 +79,15 @@ function person(key) {
   const peer = peers.get(key);
   return { name: peer ? peer.name : 'Alguém', photo: peer && typeof peer.state.photo === 'string' ? peer.state.photo : '' };
 }
+
+/// Nome de um aparelho: com a mesma conta em mais de um, vira "nome (1)", "nome (2)"…
+function deviceName(key, id) {
+  const open = online.get(key) || [];
+  const at = open.indexOf(Number(id));
+  return person(key).name + (open.length > 1 && at >= 0 ? ` (${at + 1})` : '');
+}
+
+const peerName = (peer) => (mode === 'guild' ? deviceName(peer.key, peer.id) : peer.name);
 
 function avatar(key, { name, photo } = person(key)) {
   const box = el('span', 'avatar');
@@ -178,7 +187,7 @@ function voiceList(who) {
     const li = el('li');
     const row = button('voice-user', '', () => openPerson(row, v.key, v.id));
     row.dataset.conn = v.id;
-    row.append(avatar(v.key), el('span', 'vname', person(v.key).name));
+    row.append(avatar(v.key), el('span', 'vname', deviceName(v.key, v.id)));
     if (v.sharing) row.append(el('span', 'live-tag', 'AO VIVO'));
     if (v.muted || !v.voice) row.insertAdjacentHTML('beforeend', icon('mic-off'));
     if (v.deaf) row.insertAdjacentHTML('beforeend', icon('vol-off'));
@@ -261,6 +270,7 @@ function callChanged() {
   renderTree();
   renderMembers();
   renderCallGrid(screens);
+  for (const [id, tile] of tiles) if (peers.has(id)) tile.el.querySelector('.tile-name').textContent = peerName(peers.get(id));
   paintSpeaking();
 }
 
@@ -274,7 +284,7 @@ function renderCallGrid(screens) {
   const nodes = who.map((v) => {
     const card = button('person-tile', '', () => openPerson(card, v.key, v.id));
     card.dataset.conn = v.id;
-    card.append(avatar(v.key), el('span', 'tile-name', person(v.key).name));
+    card.append(avatar(v.key), el('span', 'tile-name', deviceName(v.key, v.id)));
     if (v.muted || !v.voice) card.insertAdjacentHTML('beforeend', icon('mic-off'));
     return card;
   });
@@ -306,7 +316,7 @@ function renderMembers() {
   const box = $('members');
   const row = (key, id, on) => {
     const b = button('member', '', () => openPerson(b, key, id));
-    b.append(avatar(key), el('span', 'vname', person(key).name));
+    b.append(avatar(key), el('span', 'vname', deviceName(key, id)));
     if (id) b.dataset.conn = id;
     if (on) b.firstChild.classList.add('on');
     else b.classList.add('away');
@@ -319,8 +329,7 @@ function renderMembers() {
   } else {
     const byName = (a, b) => person(a).name.localeCompare(person(b).name);
     const all = Object.keys(people).filter((k) => people[k].member || online.has(k)).sort(byName);
-    const conn = (key) => Object.values(voiceRoster).flat().find((v) => v.who === key)?.id;
-    section('Online', all.filter((k) => online.has(k)).map((k) => row(k, conn(k), true)));
+    section('Online', all.flatMap((k) => (online.get(k) || []).map((id) => row(k, String(id), true))));
     section('Offline', all.filter((k) => !online.has(k)).map((k) => row(k, null, false)));
   }
   box.replaceChildren(...nodes);
@@ -339,9 +348,9 @@ function popover(anchor, ...content) {
 }
 
 function openPerson(anchor, key, id) {
-  if (key === myKey()) { openProfile(anchor); return; }
+  if (key === myKey() && (!id || id === myId)) { openProfile(anchor); return; }
   const head = el('div', 'pop-head');
-  head.append(avatar(key), el('b', '', person(key).name));
+  head.append(avatar(key), el('b', '', deviceName(key, id)));
   const nodes = [head];
   const peer = peers.get(id);
   if (peer) {
@@ -426,7 +435,7 @@ function paintJoinPhoto() {
 function paintMe() {
   const { name, photo } = person(myKey());
   paintAvatar($('btn-me').querySelector('.avatar'), name, photo);
-  $('btn-me').querySelector('b').textContent = name;
+  $('btn-me').querySelector('b').textContent = deviceName(myKey(), myId);
   if ($('set-avatar')) paintAvatar($('set-avatar'), name, photo);
 }
 
@@ -939,8 +948,9 @@ const handlers = {
     openChannel((last || busiest).id);
   },
   roster(msg) {
-    online = new Set(msg.online);
+    online = new Map(Object.entries(msg.online));
     voiceRoster = msg.voice;
+    paintMe();
     callChanged();
   },
   person(msg) {

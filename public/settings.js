@@ -206,7 +206,7 @@ function peoplePage() {
   for (const peer of peers.values()) {
     const card = el('div', 'set-person');
     const head = el('div', 'pop-head');
-    head.append(avatar(peer.key), el('b', '', peer.name));
+    head.append(avatar(peer.key), el('b', '', peerName(peer)));
     card.append(head, volumeControl(peer.vol, 'Volume da voz', () => applyVolume(peer)));
     if (peer.screen) card.append(volumeControl(peer.screenVol, 'Volume da tela', () => applyVolume(peer)));
     nodes.push(card);

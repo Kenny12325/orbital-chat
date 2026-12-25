@@ -399,7 +399,7 @@ function createPeer({ id, name, who }) {
 
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'failed') {
-      toast(`Sem conexão direta com ${peer.name}. Tentando de novo…`);
+      toast(`Sem conexão com ${peerName(peer)}. Tentando de novo…`);
       pc.restartIce();
     }
   };
