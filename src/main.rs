@@ -1,14 +1,15 @@
 // Orbital Chat — página embutida no binário, sinalização WebSocket e, com o login do Google
-// configurado, um servidor permanente com canais e histórico.
+// configurado, servidores permanentes com canais e histórico.
 //
 // Dois modos convivem:
 // - sala por código: sem conta, só na memória (mesmo protocolo do server.js);
-// - servidor com login: só e-mails liberados, mensagens guardadas no SQLite.
+// - servidores com login: só e-mails liberados, mensagens guardadas no SQLite. Cada conexão está em um
+//   servidor por vez e só recebe o que é dele.
 mod auth;
 mod db;
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -53,7 +54,8 @@ struct Conn {
     /// "g:<código>" para sala avulsa, "v:<canal>" para canal de voz.
     room: Option<String>,
     state: Value,
-    guild: bool,
+    /// Servidor aberto nesta conexão; vazio antes do "enter" e na sala por código.
+    server: Option<i64>,
 }
 
 struct App {
@@ -62,8 +64,6 @@ struct App {
     db: Db,
     google: Option<auth::Google>,
     images: String,
-    /// Nome do servidor com login, mostrado no topo dos canais.
-    title: String,
     /// Retransmissor (coturn): endereço e segredo em comum com ele.
     relay: Option<(String, String)>,
 }
@@ -95,15 +95,24 @@ impl App {
         self.send_where(msg, |id, c| id != except && c.room.as_deref() == Some(room));
     }
 
-    fn to_guild(&self, msg: &Value) {
-        self.send_where(msg, |_, c| c.guild);
+    /// Para quem está com este servidor aberto.
+    fn to_server(&self, server: i64, msg: &Value) {
+        self.send_where(msg, |_, c| c.server == Some(server));
     }
 
-    /// Quem está no servidor e em cada canal de voz.
-    fn roster(&self) {
+    fn to_conn(&self, id: u64, msg: &Value) {
+        self.send_where(msg, |i, _| i == id);
+    }
+
+    fn deny(&self, id: u64, text: &str) {
+        self.to_conn(id, &json!({ "type": "server-error", "text": text }));
+    }
+
+    /// Quem está com o servidor aberto e quem está em cada canal de voz dele.
+    fn roster(&self, server: i64) {
         // online: conta -> conexões abertas, da mais antiga para a mais nova
         let (mut online, mut voice) = (HashMap::<String, BTreeSet<u64>>::new(), HashMap::<String, Vec<Value>>::new());
-        for (id, c) in self.conns.lock().unwrap().iter().filter(|(_, c)| c.guild) {
+        for (id, c) in self.conns.lock().unwrap().iter().filter(|(_, c)| c.server == Some(server)) {
             let Some(user) = &c.user else { continue };
             online.entry(user.key()).or_default().insert(*id);
             if let Some(channel) = c.room.as_deref().and_then(|r| r.strip_prefix("v:")) {
@@ -112,7 +121,65 @@ impl App {
                     "muted": on("muted"), "voice": on("voice"), "sharing": on("sharing"), "deaf": on("deaf") }));
             }
         }
-        self.to_guild(&json!({ "type": "roster", "online": online, "voice": voice }));
+        self.to_server(server, &json!({ "type": "roster", "online": online, "voice": voice }));
+    }
+
+    /// Conexões logadas que passam no filtro, com a conta de cada uma.
+    fn logged(&self, pick: impl Fn(&Conn, &User) -> bool) -> Vec<(u64, User)> {
+        let conns = self.conns.lock().unwrap();
+        conns.iter().filter_map(|(id, c)| c.user.as_ref().filter(|u| pick(c, u)).map(|u| (*id, u.clone()))).collect()
+    }
+
+    /// Abre um servidor nesta conexão (o pedido, se a pessoa puder; senão o primeiro dela). Sai da voz
+    /// do anterior: a chamada também é de um servidor só.
+    fn open_server(&self, id: u64, user: &User, want: Option<i64>) {
+        let load = || {
+            let server = self.db.home(user, want, now())?;
+            Ok::<_, rusqlite::Error>((server, self.db.is_member(server, user.id)?, self.db.servers(user)?, self.db.channels(server)?, self.db.people(server)?))
+        };
+        let (server, member, servers, channels, people) = match load() {
+            Ok(all) => all,
+            Err(e) => return eprintln!("servidor não abriu: {e}"),
+        };
+        self.leave_room(id);
+        let before = match self.conns.lock().unwrap().get_mut(&id) {
+            Some(c) => c.server.replace(server),
+            None => return,
+        };
+        if let Some(before) = before.filter(|b| *b != server) {
+            self.roster(before);
+        }
+        self.to_server(server, &person(user, member)); // quem já estava aberto pode não conhecer a pessoa
+        self.to_conn(id, &json!({ "type": "welcome", "conn": id.to_string(), "me": user.key(), "admin": user.admin,
+            "server": server, "servers": servers, "channels": channels, "people": people }));
+        self.roster(server);
+    }
+
+    /// Nome, dono ou entrada mudou: cada um recebe de novo a própria lista de servidores.
+    fn servers_changed(&self) {
+        for (id, user) in self.logged(|c, _| c.server.is_some()) {
+            if let Ok(servers) = self.db.servers(&user) {
+                self.to_conn(id, &json!({ "type": "servers", "servers": servers }));
+            }
+        }
+    }
+
+    fn channels_changed(&self, server: i64) {
+        if let Ok(channels) = self.db.channels(server) {
+            self.to_server(server, &json!({ "type": "channels", "channels": channels }));
+        }
+    }
+
+    /// Tira a conta deste servidor em todos os aparelhos dela e abre outro no lugar.
+    fn move_out(&self, server: i64, member: i64, notice: Option<&str>) {
+        self.to_server(server, &json!({ "type": "person-left", "key": format!("u{member}") }));
+        for (id, user) in self.logged(|c, u| c.server == Some(server) && u.id == member) {
+            self.open_server(id, &user, None);
+            if let Some(text) = notice {
+                self.deny(id, text);
+            }
+        }
+        self.servers_changed();
     }
 
     fn enter_room(&self, id: u64, room: String, label: &str) {
@@ -130,24 +197,25 @@ impl App {
             me.state = Value::Null;
             (me.name.clone(), who(me), peers)
         };
-        self.send_where(&json!({ "type": "joined", "id": id.to_string(), "room": label, "peers": peers, "relay": self.relay() }), |i, _| i == id);
+        self.to_conn(id, &json!({ "type": "joined", "id": id.to_string(), "room": label, "peers": peers, "relay": self.relay() }));
         let peer = json!({ "id": id.to_string(), "name": name, "who": who });
         self.to_room(&room, &json!({ "type": "peer-joined", "peer": peer }), id);
     }
 
-    /// Tira a pessoa do servidor e derruba as conexões dela na hora. Não vale para administradores.
+    /// Tira o acesso da pessoa ao Orbital e derruba as conexões dela na hora. Não vale para administradores.
     fn expel(&self, email: &str) {
         let Ok(Some(member)) = self.db.remove_member(email) else { return };
-        self.to_guild(&json!({ "type": "person-left", "key": format!("u{member}") }));
-        let gone: Vec<u64> = {
-            let conns = self.conns.lock().unwrap();
-            conns.iter().filter(|(_, c)| c.user.as_ref().is_some_and(|u| u.id == member)).map(|(id, _)| *id).collect()
-        };
-        for conn in gone {
+        self.send_where(&json!({ "type": "person-left", "key": format!("u{member}") }), |_, c| c.server.is_some());
+        let mut open = HashSet::new();
+        for (conn, _) in self.logged(|_, u| u.id == member) {
             self.leave_room(conn);
-            self.conns.lock().unwrap().remove(&conn);
+            let gone = self.conns.lock().unwrap().remove(&conn);
+            open.extend(gone.and_then(|c| c.server));
         }
-        self.roster();
+        for server in open {
+            self.roster(server);
+        }
+        self.servers_changed(); // os servidores dela podem ter trocado de dono
     }
 
     fn leave_room(&self, id: u64) {
@@ -166,13 +234,19 @@ impl App {
     }
 
     fn handle(&self, id: u64, msg: &Value) {
-        let (user, name, room, guild) = {
+        let (user, name, room, server) = {
             let conns = self.conns.lock().unwrap();
             let Some(c) = conns.get(&id) else { return };
-            (c.user.clone(), c.name.clone(), c.room.clone(), c.guild)
+            (c.user.clone(), c.name.clone(), c.room.clone(), c.server)
         };
-        match (msg["type"].as_str().unwrap_or_default(), user) {
-            ("join", _) if room.is_none() && !guild => {
+        let kind = msg["type"].as_str().unwrap_or_default();
+        if let (Some(user), Some(server)) = (&user, server) {
+            if kind.starts_with("server-") || kind.starts_with("channel-") {
+                return self.handle_server(id, user, server, kind, msg);
+            }
+        }
+        match (kind, user, server) {
+            ("join", _, None) if room.is_none() => {
                 let code = or(field(msg, "room", 40).to_lowercase(), "geral");
                 if let Some(c) = self.conns.lock().unwrap().get_mut(&id) {
                     c.name = or(field(msg, "name", 40), "Sem nome");
@@ -180,56 +254,46 @@ impl App {
                 }
                 self.enter_room(id, format!("g:{code}"), &code);
             }
-            ("chat", _) => {
+            ("chat", _, None) => {
                 let text = field(msg, "text", 2000);
-                if let (Some(room), false, false) = (room, text.is_empty(), guild) {
+                if let (Some(room), false) = (room, text.is_empty()) {
                     let chat = json!({ "type": "chat", "from": id.to_string(), "name": name, "text": text, "at": now() });
                     self.to_room(&room, &chat, 0);
                 }
             }
             // offer/answer/ice repassados para uma pessoa da mesma sala
-            ("signal", _) => {
+            ("signal", _, _) => {
                 let to = msg["to"].as_str().and_then(|t| t.parse::<u64>().ok());
                 if let (Some(to), Some(room)) = (to, room) {
                     let signal = json!({ "type": "signal", "from": id.to_string(), "data": msg["data"] });
                     self.send_where(&signal, |i, c| i == to && c.room.as_deref() == Some(&room));
                 }
             }
-            ("state", _) if msg["state"].is_object() => {
+            ("state", _, _) if msg["state"].is_object() => {
                 let Some(room) = room else { return };
                 if let Some(c) = self.conns.lock().unwrap().get_mut(&id) {
                     c.state = msg["state"].clone();
                 }
                 self.to_room(&room, &json!({ "type": "peer-state", "id": id.to_string(), "state": msg["state"] }), id);
-                if guild {
-                    self.roster();
+                if let Some(server) = server {
+                    self.roster(server);
                 }
             }
-            ("enter", Some(user)) if !guild && room.is_none() => {
-                let Ok((channels, people)) = self.db.overview() else { return };
-                if let Some(c) = self.conns.lock().unwrap().get_mut(&id) {
-                    c.guild = true;
-                }
-                self.to_guild(&person(&user, true)); // quem já estava aberto pode não conhecer a pessoa
-                let welcome = json!({ "type": "welcome", "conn": id.to_string(), "me": user.key(), "admin": user.admin, "title": self.title,
-                    "channels": channels, "people": people });
-                self.send_where(&welcome, |i, _| i == id);
-                self.roster();
-            }
-            ("voice", Some(_)) if guild => {
+            ("enter", Some(user), None) if room.is_none() => self.open_server(id, &user, msg["server"].as_i64()),
+            ("voice", Some(_), Some(server)) => {
                 match msg["channel"].as_i64() {
-                    Some(ch) if self.db.channel_kind(ch).as_deref() == Some("voice") => {
+                    Some(ch) if self.db.channel(ch).is_some_and(|(s, kind)| s == server && kind == "voice") => {
                         self.enter_room(id, format!("v:{ch}"), &ch.to_string());
                     }
                     _ => self.leave_room(id),
                 }
-                self.roster();
+                self.roster(server);
             }
-            ("post", Some(user)) if guild => {
+            ("post", Some(user), Some(server)) => {
                 let (text, image) = (field(msg, "text", 2000), field(msg, "image", 64));
                 let image_ok = !image.is_empty() && image_type(&image).is_some();
                 let Some(ch) = msg["channel"].as_i64() else { return };
-                if (text.is_empty() && !image_ok) || self.db.channel_kind(ch).is_none() {
+                if (text.is_empty() && !image_ok) || !self.db.channel(ch).is_some_and(|(s, _)| s == server) {
                     return;
                 }
                 let mut extra = json!({});
@@ -242,34 +306,36 @@ impl App {
                 }
                 let extra = if extra == json!({}) { String::new() } else { extra.to_string() };
                 match self.db.post(ch, &user.key(), now(), &text, &extra) {
-                    Ok(m) => self.to_guild(&json!({ "type": "message", "message": m })),
+                    Ok(m) => self.to_server(server, &json!({ "type": "message", "message": m })),
                     Err(e) => eprintln!("mensagem não gravada: {e}"),
                 }
             }
-            ("delete", Some(user)) if guild => {
+            ("delete", Some(user), Some(server)) => {
                 if let Some(mid) = msg["id"].as_i64() {
-                    if let Ok(Some(ch)) = self.db.delete(mid, &user) {
-                        self.to_guild(&json!({ "type": "deleted", "id": mid, "channel": ch }));
+                    let any = self.db.can_manage(server, &user).unwrap_or(false);
+                    if let Ok(Some(ch)) = self.db.delete(mid, server, &user, any) {
+                        self.to_server(server, &json!({ "type": "deleted", "id": mid, "channel": ch }));
                     }
                 }
             }
-            // só administradores: tirar um aparelho da chamada ou uma conta do servidor
-            ("kick", Some(user)) if guild && user.admin => {
+            // dono ou administrador: tirar um aparelho da chamada deste servidor
+            ("kick", Some(user), Some(server)) if self.db.can_manage(server, &user).unwrap_or(false) => {
                 let Some(conn) = msg["conn"].as_str().and_then(|c| c.parse::<u64>().ok()) else { return };
-                let in_call = self.conns.lock().unwrap().get(&conn).is_some_and(|c| c.guild && c.room.is_some());
+                let in_call = self.conns.lock().unwrap().get(&conn).is_some_and(|c| c.server == Some(server) && c.room.is_some());
                 if in_call {
                     self.leave_room(conn);
-                    self.send_where(&json!({ "type": "kicked", "by": name }), |i, _| i == conn);
-                    self.roster();
+                    self.to_conn(conn, &json!({ "type": "kicked", "by": name }));
+                    self.roster(server);
                 }
             }
-            ("expel", Some(user)) if guild && user.admin => {
+            // só administradores: tirar o acesso de uma conta ao Orbital inteiro
+            ("expel", Some(user), Some(_)) if user.admin => {
                 let member = msg["key"].as_str().and_then(|k| k.strip_prefix('u')).and_then(|k| k.parse().ok());
                 if let Some(email) = member.and_then(|m| self.db.email(m)) {
                     self.expel(&email);
                 }
             }
-            ("profile", Some(mut user)) if guild => {
+            ("profile", Some(mut user), Some(_)) => {
                 user.name = or(field(msg, "name", 40), &user.name);
                 let photo = field(msg, "photo", 64);
                 if image_type(&photo).is_some() {
@@ -282,11 +348,152 @@ impl App {
                             c.user = Some(user.clone());
                         }
                     }
-                    self.to_guild(&person(&user, true));
+                    let mut open: HashSet<i64> = self.db.servers(&user).unwrap_or_default().iter().filter_map(|s| s["id"].as_i64()).collect();
+                    open.extend(server);
+                    for s in open {
+                        self.to_server(s, &person(&user, self.db.is_member(s, user.id).unwrap_or(false)));
+                    }
                 }
             }
             _ => {}
         }
+    }
+
+    /// Pedidos sobre servidores e canais. Os que mexem no servidor aberto trazem o id dele em `server`:
+    /// se a pessoa foi parar em outro no meio do caminho, o pedido não cai no servidor errado.
+    fn handle_server(&self, id: u64, user: &User, server: i64, kind: &str, msg: &Value) {
+        let done = match kind {
+            "server-create" => self.server_create(id, user, &field(msg, "nome", 40)),
+            "server-join" => self.server_join(id, user, &field(msg, "convite", 64)),
+            "server-switch" => {
+                if let Some(to) = msg["id"].as_i64().filter(|to| *to != server) {
+                    match self.db.can_enter(to, user) {
+                        Ok(true) => self.open_server(id, user, Some(to)),
+                        Ok(false) => self.deny(id, "Você não faz mais parte desse servidor."),
+                        Err(e) => eprintln!("servidor: {e}"),
+                    }
+                }
+                Ok(())
+            }
+            _ if msg["server"].as_i64().is_some_and(|s| s != server) => Ok(()),
+            "server-leave" => self.server_leave(id, user, server),
+            "server-invite" => self.server_invite(id, user, server, msg["trocar"] == true),
+            _ => match self.db.can_manage(server, user) {
+                Ok(true) => self.manage(id, server, kind, msg),
+                Ok(false) => {
+                    self.deny(id, "Só quem é dono do servidor pode fazer isso.");
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+        };
+        if let Err(e) = done {
+            eprintln!("{kind}: {e}");
+            self.deny(id, "Não deu certo. Tente de novo.");
+        }
+    }
+
+    fn server_create(&self, id: u64, user: &User, name: &str) -> rusqlite::Result<()> {
+        if name.is_empty() {
+            return Ok(());
+        }
+        match self.db.create_server(user.id, name, now())? {
+            Some(new) => {
+                self.open_server(id, user, Some(new));
+                self.servers_changed();
+            }
+            None => self.deny(id, "Você já tem servidores demais. Exclua um antes de criar outro."),
+        }
+        Ok(())
+    }
+
+    fn server_join(&self, id: u64, user: &User, invite: &str) -> rusqlite::Result<()> {
+        match self.db.join_server(user.id, invite)? {
+            Some(to) => {
+                self.open_server(id, user, Some(to));
+                self.servers_changed();
+            }
+            None => self.deny(id, "Esse convite não existe ou foi trocado. Peça um novo."),
+        }
+        Ok(())
+    }
+
+    fn server_leave(&self, id: u64, user: &User, server: i64) -> rusqlite::Result<()> {
+        if !self.db.is_member(server, user.id)? {
+            return Ok(());
+        }
+        if self.db.leave_server(server, user.id)? {
+            self.move_out(server, user.id, None);
+        } else {
+            self.deny(id, "Só você está neste servidor. Para se livrar dele, use Excluir servidor.");
+        }
+        Ok(())
+    }
+
+    fn server_invite(&self, id: u64, user: &User, server: i64, rotate: bool) -> rusqlite::Result<()> {
+        if rotate && !self.db.can_manage(server, user)? {
+            self.deny(id, "Só quem é dono do servidor pode trocar o convite.");
+            return Ok(());
+        }
+        let invite = self.db.invite(server, rotate)?;
+        self.to_conn(id, &json!({ "type": "server-invite", "server": server, "convite": invite }));
+        Ok(())
+    }
+
+    /// Só chega aqui o dono do servidor ou quem administra o Orbital.
+    fn manage(&self, id: u64, server: i64, kind: &str, msg: &Value) -> rusqlite::Result<()> {
+        match kind {
+            "server-rename" => {
+                let name = field(msg, "nome", 40);
+                if !name.is_empty() {
+                    self.db.rename_server(server, &name)?;
+                    self.servers_changed();
+                }
+            }
+            "server-delete" => {
+                self.db.delete_server(server)?;
+                for (conn, user) in self.logged(|c, _| c.server == Some(server)) {
+                    self.open_server(conn, &user, None);
+                    if conn != id {
+                        self.deny(conn, "Esse servidor foi excluído.");
+                    }
+                }
+                self.servers_changed();
+            }
+            "server-kick" => {
+                let member = msg["key"].as_str().and_then(|k| k.strip_prefix('u')).and_then(|k| k.parse::<i64>().ok());
+                if let Some(member) = member {
+                    if self.db.kick_member(server, member)? {
+                        self.move_out(server, member, Some("Você foi tirado do servidor."));
+                    }
+                }
+            }
+            "channel-create" => {
+                let (name, voice) = (field(msg, "nome", 40), msg["kind"] == "voice");
+                if !name.is_empty() {
+                    if self.db.create_channel(server, &name, voice)? {
+                        self.channels_changed(server);
+                    } else {
+                        self.deny(id, "Este servidor já tem canais demais.");
+                    }
+                }
+            }
+            "channel-delete" => {
+                let Some(channel) = msg["id"].as_i64() else { return Ok(()) };
+                if !self.db.delete_channel(server, channel)? {
+                    self.deny(id, "O servidor precisa de pelo menos um canal de texto.");
+                    return Ok(());
+                }
+                let room = format!("v:{channel}");
+                for (conn, _) in self.logged(|c, _| c.room.as_deref() == Some(&room)) {
+                    self.leave_room(conn);
+                }
+                self.channels_changed(server);
+                self.roster(server);
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 
@@ -332,7 +539,7 @@ async fn connection(socket: WebSocket, app: Shared, user: Option<User>) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<Utf8Bytes>(QUEUE);
     let name = user.as_ref().map_or(String::new(), |u| u.name.clone());
-    app.conns.lock().unwrap().insert(id, Conn { tx, name, user, room: None, state: Value::Null, guild: false });
+    app.conns.lock().unwrap().insert(id, Conn { tx, name, user, room: None, state: Value::Null, server: None });
 
     // Termina sozinho quando a conexão sai de `conns` (o `tx` vive só lá).
     let mut writer = tokio::spawn(async move {
@@ -368,8 +575,8 @@ async fn connection(socket: WebSocket, app: Shared, user: Option<User>) {
     }
     app.leave_room(id);
     let gone = app.conns.lock().unwrap().remove(&id);
-    if gone.is_some_and(|c| c.guild) {
-        app.roster();
+    if let Some(server) = gone.and_then(|c| c.server) {
+        app.roster(server);
     }
     writer.abort();
 }
@@ -543,18 +750,26 @@ struct Page {
     around: Option<i64>,
 }
 
-async fn history(State(app): State<Shared>, _: Member, Path(id): Path<i64>, Query(p): Query<Page>) -> Response {
+async fn history(State(app): State<Shared>, Member(user): Member, Path(id): Path<i64>, Query(p): Query<Page>) -> Response {
+    let Some((server, _)) = app.db.channel(id) else { return StatusCode::NOT_FOUND.into_response() };
+    if !app.db.can_enter(server, &user).unwrap_or(false) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     reply(app.db.history(id, p.before, p.around))
 }
 
 #[derive(Deserialize)]
 struct Search {
     q: String,
+    server: i64,
 }
 
-async fn search(State(app): State<Shared>, _: Member, Query(s): Query<Search>) -> Response {
+async fn search(State(app): State<Shared>, Member(user): Member, Query(s): Query<Search>) -> Response {
+    if !app.db.can_enter(s.server, &user).unwrap_or(false) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let text: String = s.q.trim().chars().take(100).collect();
-    if text.chars().count() < 2 { reply(Ok(json!([]))) } else { reply(app.db.search(&text)) }
+    if text.chars().count() < 2 { reply(Ok(json!([]))) } else { reply(app.db.search(s.server, &text)) }
 }
 
 async fn members(State(app): State<Shared>, _: Admin) -> Response {
@@ -651,9 +866,9 @@ async fn main() {
     let data = var("ORBITAL_DATA", "data");
     let images = format!("{data}/img");
     std::fs::create_dir_all(&images).expect("sem pasta de dados");
-    let db = Db::open(&format!("{data}/orbital.db"), &var("ORBITAL_ADMIN", "").trim().to_lowercase()).expect("banco não abriu");
+    let db = Db::open(&format!("{data}/orbital.db"), &var("ORBITAL_ADMIN", "").trim().to_lowercase(), &var("ORBITAL_NOME", "Orbital"), now()).expect("banco não abriu");
     let relay = Some((var("ORBITAL_RELE_IP", ""), var("ORBITAL_RELE_SEGREDO", ""))).filter(|(ip, secret)| !ip.is_empty() && !secret.is_empty());
-    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, title: var("ORBITAL_NOME", "Orbital"), relay });
+    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, relay });
 
     let js = |body: &'static str| get(move || async move { asset("text/javascript; charset=utf-8", body) });
     let router = Router::new()

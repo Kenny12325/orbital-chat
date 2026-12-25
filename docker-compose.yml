@@ -14,7 +14,7 @@ services:
       - "./dados:/dados" # mensagens, membros e imagens; precisa ser do usuário 65534
     environment:
       ORBITAL_DATA: /dados
-      ORBITAL_NOME: "${ORBITAL_NOME:-Orbital}"
+      ORBITAL_NOME: "${ORBITAL_NOME:-Orbital}" # nome do primeiro servidor, só na criação dele
       ORBITAL_URL: "https://${ORBITAL_DOMINIO}"
       ORBITAL_ADMIN: "${ORBITAL_ADMIN:-}" # e-mail do Google de quem administra
       ORBITAL_RELE_IP: "${ORBITAL_RELE_IP:-}"
@@ -68,8 +68,8 @@ services:
       - "--no-tls"
       - "--no-tcp-relay"
       - "--no-multicast-peers"
-      - "--total-quota=200"
-      - "--max-bps=2500000"
+      - "--total-quota=400" # na prática o teto são as portas acima: 241 conexões ao mesmo tempo
+      - "--max-bps=4000000" # em BYTES por segundo e por conexão (32 Mbps: sobra para 1080p60)
       # sem isto daria para alcançar a rede interna do servidor por aqui
       - "--denied-peer-ip=0.0.0.0-0.255.255.255"
       - "--denied-peer-ip=10.0.0.0-10.255.255.255"

@@ -58,8 +58,10 @@
   </section>
 
   <section id="app" class="app" hidden>
-    <nav class="rail" aria-label="Servidores">
+    <nav id="rail" class="rail" aria-label="Servidores">
       <button id="rail-home" type="button" class="rail-item active"><img src="/logo.png" alt=""></button>
+      <div id="rail-servers" class="rail-servers" hidden></div>
+      <button id="rail-add" type="button" class="rail-item" title="Criar servidor ou entrar com convite" hidden><svg class="i"><use href="#i-plus"/></svg></button>
       <span class="rail-sep"></span>
       <button id="rail-jump" type="button" class="rail-item" title="Ir para um canal (Ctrl+K)"><svg class="i"><use href="#i-search"/></svg></button>
       <a class="rail-item download" href="/baixar/OrbitalChat.exe" title="Baixar para Windows" hidden><svg class="i"><use href="#i-get"/></svg></a>
