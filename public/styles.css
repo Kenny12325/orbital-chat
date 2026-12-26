@@ -355,11 +355,58 @@ select.field option { background: var(--side); color: var(--text); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
-.rail-item.rail-jogo { font-size: 22px; display: grid; place-items: center; }
 .jogo { flex: 1; min-height: 0; background: #2b1220; }
 .jogo iframe { width: 100%; height: 100%; border: 0; display: block; }
 .app.jogando .content, .app.jogando #search-box, .app.jogando #btn-members { display: none; }
 #btn-jogo { flex: none; white-space: nowrap; }
+.monkey { width: 22px; height: 22px; flex: none; }
+.rail-jogo .monkey { width: 34px; height: 34px; }
+.game-count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: #ffc42e; color: #2b1220; font-size: 12px; line-height: 18px; text-align: center; }
+.rail-jogo .game-count { position: absolute; right: -2px; bottom: -2px; box-shadow: 0 0 0 3px var(--rail); }
+.doing { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; line-height: 1.2; color: var(--faint); }
+.voice-user:has(.doing:not([hidden])) { height: 40px; }
+.near { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; border-radius: 6px; background: #ffc42e; color: #2b1220; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.near .i { width: 17px; height: 17px; }
+.stickers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 300px; overflow-y: auto; }
+.stickers button { border-radius: 8px; }
+.stickers button:hover { background: var(--active); }
+.stickers img { display: block; width: 100%; aspect-ratio: 1; }
+
+/* Com o jogo aberto o Orbital vira a moldura dele: mesma paleta, barra fina e só o essencial da chamada */
+.game-call { display: none; }
+.app.jogando {
+  color-scheme: dark;
+  --rail: #23101b; --side: #331626; --panel: #2b1220; --bg: #2b1220; --field: #42202f;
+  --hover: #42202f; --active: #522a3c; --line: #1c0c15; --text: #fff6e2; --muted: #e6cdb4; --faint: #c3a48f;
+  --accent: #ffc42e; --ink: #2b1220; --strong: #fff; --mark: #ffc42e; --press: #63354a; --track: #63354a; --talk: #7fd08a; --gold: #ffc42e;
+  background: var(--rail); color: var(--text);
+}
+.app.jogando .game-call { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.app.jogando .topbar { height: 42px; padding: 0 8px 0 10px; }
+.app.jogando .only-small { display: grid; }
+.game-faces { display: flex; gap: 6px; padding: 0 6px; }
+.game-face .avatar { width: 26px; height: 26px; font-size: 12px; }
+.jogo:not([hidden]) { animation: game-in .28s ease-out; }
+.app:not(.jogando) .content { animation: chat-in .22s ease-out; }
+@keyframes game-in { from { opacity: 0; transform: scale(.985); } }
+@keyframes chat-in { from { opacity: 0; } }
+@media (min-width: 681px) {
+  .app.jogando .rail { width: 56px; padding: 8px 0; }
+  .app.jogando .rail-item { width: 40px; height: 40px; }
+  .app.jogando .rail-item::before { left: -8px; }
+  .app.jogando .rail-servers { min-height: 40px; }
+  .app.jogando .sidebar { position: fixed; inset: 0 auto 0 56px; z-index: 20; border-radius: 0; transform: translateX(calc(-100% - 56px)); visibility: hidden; transition: transform .18s, visibility .18s; }
+  .app.jogando .sidebar.open { transform: none; visibility: visible; }
+  .app.jogando .rail { position: relative; z-index: 21; background: var(--rail); }
+}
+@media (max-width: 680px) {
+  .app.jogando .topbar { height: 46px; gap: 4px; }
+  .app.jogando .topbar .ibtn { width: 40px; height: 40px; }
+  .app.jogando .topbar > .i, .app.jogando .game-faces, .app.jogando .topbar .near span { display: none; }
+  .app.jogando .topbar .near { min-height: 40px; }
+  .app.jogando #btn-jogo { min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { .jogo:not([hidden]), .app:not(.jogando) .content { animation: none; } }
 
 .update { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 14px; width: max-content; max-width: calc(100vw - 16px); padding: 8px 8px 8px 16px; border-radius: 10px; background: var(--text); color: var(--rail); font-weight: 600; font-size: 14px; box-shadow: 0 6px 24px rgb(0 0 0 / .35); }
 .update[hidden] { display: none; }

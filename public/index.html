@@ -32,6 +32,8 @@
     <symbol id="i-reply" viewBox="0 0 24 24"><path d="M9 6 3 12l6 6M3 12h11a7 7 0 0 1 7 7"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
     <symbol id="i-crown" viewBox="0 0 24 24"><path d="M4 18h16l1.500-11-5.500 4-4-7-4 7-5.500-4z" fill="currentColor"/></symbol>
+    <symbol id="i-macaco" viewBox="0 0 64 64"><g stroke="#2b1220" stroke-width="3.500" stroke-linejoin="round"><circle cx="10" cy="31" r="8" fill="#f2c39c"/><circle cx="54" cy="31" r="8" fill="#f2c39c"/><circle cx="32" cy="33" r="23" fill="#c9772e"/><path d="M32 25c-4-7-17-5-16 6 0 6 3 8 3 12 0 7 6 11 13 11s13-4 13-11c0-4 3-6 3-12 1-11-12-13-16-6z" fill="#f2c39c"/><path d="M12 19c4-12 36-12 40 0l-40 0z" fill="#ffc42e"/><path d="M6 20h52" stroke-linecap="round" stroke-width="5"/></g><circle cx="24.500" cy="32" r="3.600" fill="#2b1220"/><circle cx="39.500" cy="32" r="3.600" fill="#2b1220"/><path d="M24 44q8 7 16 0" fill="none" stroke="#2b1220" stroke-width="3.500" stroke-linecap="round"/></symbol>
+    <symbol id="i-sticker" viewBox="0 0 24 24"><path d="M14 3H7a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h10a4 4 0 0 0 4-4v-7zM14 3v4a3 3 0 0 0 3 3h4M8.500 14.500a4.500 4.500 0 0 0 7 0M9 10v.500"/></symbol>
     <symbol id="i-get" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
   </svg>
 
@@ -66,7 +68,7 @@
       <span class="rail-sep"></span>
       <button id="rail-jump" type="button" class="rail-item" title="Ir para um canal (Ctrl+K)"><svg class="i"><use href="#i-search"/></svg></button>
       <a class="rail-item download" href="/baixar/OrbitalChat.exe" title="Baixar para Windows" hidden><svg class="i"><use href="#i-get"/></svg></a>
-      <button id="rail-jogo" type="button" class="rail-item rail-jogo" title="Boteco dos macacos: jogos, bar e música com a turma">🐒</button>
+      <button id="rail-jogo" type="button" class="rail-item rail-jogo" title="Boteco dos macacos: jogos, bar e música com a turma"><svg class="monkey" aria-hidden="true"><use href="#i-macaco"/></svg></button>
     </nav>
 
     <aside id="sidebar" class="sidebar">
@@ -75,6 +77,7 @@
       <div id="voice-panel" class="voice-panel" hidden>
         <div class="voice-row"><button id="voice-where" type="button" class="voice-where"><b></b><span></span></button>
           <button id="btn-hang" type="button" class="ibtn hang" title="Sair da voz"><svg class="i"><use href="#i-hang"/></svg></button></div>
+        <button type="button" class="near" title="Clique para voltar todos ao volume normal" hidden><svg class="i"><use href="#i-vol"/></svg><span>Voz por perto ligada</span></button>
         <button id="btn-voice" type="button" class="btn primary" hidden>Entrar na voz</button>
         <div class="voice-row"><button id="btn-share" type="button" class="btn"></button>
           <select id="quality" title="Qualidade da sua tela">
@@ -95,7 +98,13 @@
         <button id="btn-menu" type="button" class="ibtn only-small" title="Canais"><svg class="i"><use href="#i-menu"/></svg></button>
         <svg class="i"><use id="top-icon" href="#i-hash"/></svg><strong id="top-name"></strong>
         <span class="grow"></span>
-        <button id="btn-jogo" type="button" class="btn small" title="Jogar com quem está no servidor">🐒 Jogar</button>
+        <div id="game-call" class="game-call" hidden>
+          <button type="button" class="near" title="Clique para voltar todos ao volume normal" hidden><svg class="i"><use href="#i-vol"/></svg><span>Voz por perto</span></button>
+          <div id="game-faces" class="game-faces"></div>
+          <button id="game-mic" type="button" class="ibtn"></button>
+          <button id="game-ear" type="button" class="ibtn"></button>
+        </div>
+        <button id="btn-jogo" type="button" class="btn small" title="Jogar com quem está no servidor"><svg class="monkey" aria-hidden="true"><use href="#i-macaco"/></svg><span>Jogar</span></button>
         <label id="search-box" class="search-box" hidden><input id="search" type="search" placeholder="Buscar" maxlength="100"><svg class="i"><use href="#i-search"/></svg></label>
         <button id="btn-members" type="button" class="ibtn" title="Mostrar ou esconder pessoas"><svg class="i"><use href="#i-people"/></svg></button>
       </header>
@@ -111,6 +120,7 @@
             <form id="chat-form" class="composer">
               <button id="btn-file" type="button" class="ibtn" title="Enviar imagem ou arquivo"><svg class="i"><use href="#i-plus"/></svg></button>
               <textarea id="chat-input" rows="1" maxlength="2000" autocomplete="off"></textarea>
+              <button id="btn-stickers" type="button" class="ibtn" title="Figurinhas do boteco" hidden><svg class="i"><use href="#i-sticker"/></svg></button>
             </form>
           </div>
         </div>

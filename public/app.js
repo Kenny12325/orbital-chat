@@ -194,7 +194,7 @@ function voiceList(who) {
     const li = el('li');
     const row = button('voice-user', '', () => openPerson(row, v.key, v.id));
     row.dataset.conn = v.id;
-    row.append(avatar(v.key), el('span', 'vname', deviceName(v.key, v.id)));
+    row.append(avatar(v.key), nameWithDoing('vname', v.key, v.id));
     if (v.sharing) row.append(el('span', 'live-tag', 'AO VIVO'));
     if (v.muted || !v.voice) row.insertAdjacentHTML('beforeend', icon('mic-off'));
     if (v.deaf) row.insertAdjacentHTML('beforeend', icon('vol-off'));
@@ -221,6 +221,7 @@ function openChannel(id, around) {
   showFeed(id, around);
   markSeen(id);
   callChanged();
+  if (changed) tellChannel();
   if (matchMedia('(hover: hover)').matches) $('chat-input').focus();
 }
 
@@ -274,6 +275,21 @@ function callChanged() {
   ear.innerHTML = icon(deafened ? 'vol-off' : 'ear');
   ear.classList.toggle('off', deafened);
   ear.title = deafened ? 'Voltar a ouvir (Ctrl+Shift+D)' : 'Parar de ouvir todos (Ctrl+Shift+D)';
+  // com o jogo aberto a coluna da voz some: o essencial dela vai para a barra de cima
+  $('game-call').hidden = !talking;
+  for (const [small, big] of [['game-mic', mic], ['game-ear', ear]]) {
+    $(small).innerHTML = big.innerHTML;
+    $(small).className = big.className;
+    $(small).title = big.title;
+  }
+  $('game-faces').replaceChildren(...(talking ? voiceOf(here) : []).filter((v) => v.voice).slice(0, 6).map((v) => {
+    const face = el('span', 'game-face');
+    face.dataset.conn = v.id;
+    face.title = deviceName(v.key, v.id);
+    face.append(avatar(v.key));
+    return face;
+  }));
+  tellCall();
 
   renderTree();
   renderMembers();
@@ -292,12 +308,16 @@ function renderCallGrid(screens) {
   const nodes = who.map((v) => {
     const card = button('person-tile', '', () => openPerson(card, v.key, v.id));
     card.dataset.conn = v.id;
-    card.append(avatar(v.key), el('span', 'tile-name', deviceName(v.key, v.id)));
+    card.append(avatar(v.key), nameWithDoing('tile-name', v.key, v.id));
     if (v.muted || !v.voice) card.insertAdjacentHTML('beforeend', icon('mic-off'));
     return card;
   });
   if (voiceChannel !== view) nodes.push(button('btn primary', 'Entrar na voz', () => joinVoice(view)));
-  else nodes.push(button('btn', '🐒 Jogar com eles', toggleGame));
+  else {
+    const play = button('btn', 'Jogar com eles', toggleGame);
+    play.insertAdjacentHTML('afterbegin', MONKEY);
+    nodes.push(play);
+  }
   grid.replaceChildren(...nodes);
 }
 
@@ -308,13 +328,18 @@ function paintSpeaking() {
 
 // ---------- Boteco dos macacos: a mesa do servidor, dentro do Orbital ----------
 const MESA = 'https://mesa.178-105-150-139.sslip.io';
+const MONKEY = '<svg class="monkey" aria-hidden="true"><use href="#i-macaco"/></svg>';
 let mesaDe = null; // servidor da sala aberta
+let doing = new Map(); // quem está no boteco: apelido da conta -> o que está fazendo
 
 /// Apelido curto da conta: a mesa só precisa saber de quem é cada voz.
+const orbIds = new Map();
 function orbId(key) {
+  if (orbIds.has(key)) return orbIds.get(key);
   let h = 0xcbf29ce484222325n;
   for (const c of `orb:${key}`) h = BigInt.asUintN(64, (h ^ BigInt(c.codePointAt(0))) * 0x100000001b3n);
-  return h.toString(36);
+  orbIds.set(key, h.toString(36));
+  return orbIds.get(key);
 }
 
 async function toggleGame() {
@@ -329,6 +354,7 @@ async function toggleGame() {
     frame.src = `${MESA}/?${new URLSearchParams({ embed: '1', passe })}`;
     frame.title = 'Boteco dos macacos';
     frame.allow = 'autoplay; clipboard-write; fullscreen; microphone; display-capture';
+    frame.onload = tellGame; // o jogo aprende daqui com quem está falando
     box.replaceChildren(frame);
     mesaDe = server;
   }
@@ -338,10 +364,11 @@ async function toggleGame() {
 function showGame(on) {
   $('jogo').hidden = !on;
   $('app').classList.toggle('jogando', on);
-  $('btn-jogo').textContent = on ? 'Voltar ao chat' : mesaDe ? '🐒 Voltar ao jogo' : '🐒 Jogar';
+  paintGameButton();
   $('rail-jogo').classList.toggle('active', on);
   drawer(null);
   if (on) { $('jogo').firstChild.focus(); paintSpeaking(); }
+  else setNearby(null);
 }
 
 function closeGame() {
@@ -349,6 +376,11 @@ function closeGame() {
   mesaDe = null;
   $('jogo').replaceChildren();
   showGame(false);
+  setTimeout(pollGame, 2000);
+}
+
+function tell(msg) {
+  $('jogo').firstChild?.contentWindow?.postMessage(msg, MESA);
 }
 
 /// Quem fala na chamada mexe a boca do macaco.
@@ -359,11 +391,183 @@ function tellGame() {
   frame.contentWindow.postMessage({ saru: 'falando', ids }, MESA);
 }
 
+/// Quem está na minha chamada.
+function tellCall() {
+  const live = mode === 'guild' && voiceChannel !== null;
+  tell({ saru: 'chamada', nome: live ? channel(voiceChannel)?.name : null, ids: live ? voiceOf(voiceChannel).map((v) => orbId(v.key)) : [] });
+}
+
+/// O canal aberto e o fim da conversa dele, para o telefone do jogo.
+async function tellChannel() {
+  if (mode !== 'guild' || !$('jogo').firstChild || view === null) return;
+  const id = view;
+  const list = (await api(`/api/channels/${id}/messages`).catch(() => [])).slice(-30);
+  if (view !== id) return;
+  tell({ saru: 'canal', id, nome: channel(id)?.name, l: list.map(forGame) });
+  for (const m of list.filter((x) => IMAGE_NAME.test(x.extra?.img)).slice(-6)) tellPicture(m);
+}
+
+const GAME_COLORS = ['#0f766e', '#2456b8', '#a14a0b', '#6d3fc4', '#b02a63', '#4a5a70']; // as mesmas do .avatar
+
+function forGame(m) {
+  const { name } = person(m.author);
+  return {
+    id: m.id, de: orbId(m.author), nome: name, cor: GAME_COLORS[avatar(m.author).dataset.color], hora: m.ts, eu: m.author === me,
+    temImg: IMAGE_NAME.test(m.extra?.img),
+    // texto simples; o que está escondido continua escondido
+    texto: (m.text || '').replace(/\|\|[\s\S]+?\|\|/g, '▒▒▒').replace(/<@!?(\d+)>/g, (_, id) => `@${people[`d${id}`]?.name || 'alguém'}`)
+      .replace(/<a?:(\w+):\d+>/g, ':$1:').replace(/\*\*|~~/g, ''),
+  };
+}
+
+function tellMessage(m) {
+  if (!$('jogo').firstChild) return;
+  tell({ saru: 'mensagem', ...forGame(m) });
+  if (IMAGE_NAME.test(m.extra?.img)) tellPicture(m);
+}
+
+/// O jogo é outro endereço e não abre /img/: vai uma miniatura pronta.
+async function tellPicture(m) {
+  try {
+    const r = await fetch(`/img/${m.extra.img}`);
+    if (!r.ok) return;
+    const small = await shrink(await r.blob(), 256, false);
+    const img = await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(small); });
+    tell({ saru: 'imagem', id: m.id, img });
+  } catch { /* fica só o aviso de que há uma imagem */ }
+}
+
+const fromGame = {
+  fechar: closeGame,
+  atualizar: () => offerUpdate('pagina'),
+  oi() { tellGame(); tellCall(); tellChannel(); },
+  presenca: ({ quem }) => setDoing(quem),
+  album: ({ l }) => keepStickers(l),
+  escrever({ canal, texto }) {
+    const text = String(texto || '').trim().slice(0, 2000);
+    if (!text || $('jogo').hidden) return;
+    if (canal !== view || !send({ type: 'post', channel: view, text })) tell({ saru: 'falhou', texto: text, aviso: 'Sem conexão com o Orbital. A mensagem não foi.' });
+  },
+  figurinha({ canal, img }) {
+    if ($('jogo').hidden || !STICKER.test(img)) return;
+    if (canal !== view || ws?.readyState !== WebSocket.OPEN) { tell({ saru: 'falhou', aviso: 'Sem conexão com o Orbital. A figurinha não foi.' }); return; }
+    sendSticker(img);
+  },
+  volumes({ v }) {
+    if ($('jogo').hidden || !v || typeof v !== 'object') { setNearby(null); return; }
+    setNearby(new Map(Object.entries(v).map(([id, level]) => [id, Math.max(0, Math.min(1, Number(level) || 0))])));
+  },
+};
+
 window.addEventListener('message', (e) => {
-  if (e.origin !== MESA) return;
-  if (e.data?.saru === 'fechar') closeGame();
-  if (e.data?.saru === 'atualizar') offerUpdate('pagina');
+  if (e.origin !== MESA || e.source !== $('jogo').firstChild?.contentWindow) return;
+  if (Object.hasOwn(fromGame, e.data?.saru)) fromGame[e.data.saru](e.data);
 });
+
+/// Liga, atualiza ou desliga a voz por perto. Se o jogo parar de mandar, o volume volta sozinho.
+function setNearby(levels) {
+  clearTimeout(setNearby.timer);
+  if (levels) setNearby.timer = setTimeout(setNearby, 3000, null);
+  else if (!nearby) return;
+  nearby = levels;
+  applyVolumes();
+  for (const b of document.querySelectorAll('.near')) b.hidden = !levels;
+}
+
+function stopNearby() {
+  setNearby(null);
+  tell({ saru: 'voz', liga: false });
+}
+
+/// Nome com o que a pessoa faz no boteco embaixo. A segunda linha se atualiza sem redesenhar a lista.
+function nameWithDoing(cls, key, id) {
+  const name = el('span', cls, deviceName(key, id));
+  const line = el('small', 'doing');
+  line.dataset.who = key;
+  name.append(line);
+  paintDoingLine(line);
+  return name;
+}
+
+function paintDoingLine(line) {
+  const what = mode === 'guild' && doing.get(orbId(line.dataset.who));
+  line.hidden = !what;
+  line.textContent = what ? `Boteco: ${what}` : '';
+}
+
+function setDoing(who) {
+  doing = new Map(Object.entries(who || {}).slice(0, 60).map(([id, what]) => [id, String(what).slice(0, 60)]));
+  document.querySelectorAll('.doing').forEach(paintDoingLine);
+  paintGameButton();
+}
+
+function paintGameButton() {
+  const on = !$('jogo').hidden;
+  const count = doing.size && !on ? `<b class="game-count">${doing.size}</b>` : '';
+  const title = doing.size ? `${doing.size} no boteco agora` : 'Jogar com quem está no servidor';
+  $('btn-jogo').innerHTML = `${MONKEY}<span>${on ? 'Voltar ao chat' : mesaDe ? 'Voltar ao jogo' : 'Jogar'}</span>${count}`;
+  $('btn-jogo').title = title;
+  $('rail-jogo').innerHTML = MONKEY + count;
+  $('rail-jogo').title = `Boteco dos macacos: ${doing.size ? title : 'jogos, bar e música com a turma'}`;
+}
+
+/// Sem o jogo aberto, pergunta de vez em quando quem está lá. Com ele aberto, é o próprio jogo que conta.
+let skipPolls = 0;
+async function pollGame() {
+  if (mode !== 'guild' || server === null || mesaDe !== null || document.hidden) return;
+  if (skipPolls > 0) { skipPolls--; return; }
+  const from = server;
+  try {
+    const r = await fetch(`${MESA}/api/x/presenca?sala=orb-s${from}`);
+    const { quem } = r.ok ? await r.json() : {}; // 404: ninguém no boteco
+    if (from === server && mesaDe === null) setDoing(quem);
+  } catch { skipPolls = 10; } // jogo fora do ar: insiste menos
+}
+setInterval(pollGame, 30_000);
+document.addEventListener('visibilitychange', pollGame);
+
+// ---------- Figurinhas do boteco: o jogo desenha, o Orbital guarda uma cópia para usar com ele fechado ----------
+const STICKER = /^data:image\/(webp|png);base64,[A-Za-z0-9+/=]{1,400000}$/;
+let stickers = [];
+let stickersOf = null; // de qual conta é o álbum carregado
+
+async function loadStickers() {
+  if (stickersOf === me) return;
+  stickersOf = me;
+  stickers = [];
+  try {
+    const r = await (await caches.open('boteco')).match(`/figurinhas/${me}`);
+    if (r) stickers = await r.json();
+  } catch { /* sem cópia: chega de novo quando o jogo abrir */ }
+}
+
+function keepStickers(list) {
+  stickers = (Array.isArray(list) ? list : []).slice(0, 80).filter((s) => STICKER.test(s?.img)).map((s) => ({ txt: String(s.txt || '').slice(0, 60), img: s.img }));
+  window.caches?.open('boteco').then((c) => c.put(`/figurinhas/${me}`, new Response(JSON.stringify(stickers)))).catch(() => {});
+}
+
+/// Sobe pelo mesmo caminho de qualquer imagem.
+function sendSticker(img) {
+  const [head, data] = img.split(',');
+  const type = head.slice(5, head.indexOf(';'));
+  const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  sendFiles([new File([bytes], 'figurinha', { type })]);
+}
+
+function openStickers() {
+  const grid = el('div', 'stickers');
+  for (const s of stickers) {
+    const b = button('', '', () => { closePopover(); sendSticker(s.img); });
+    b.title = s.txt;
+    b.append(Object.assign(new Image(), { src: s.img, alt: s.txt }));
+    grid.append(b);
+  }
+  const head = el('div', 'pop-head');
+  head.innerHTML = MONKEY;
+  head.append(el('b', '', 'Boteco'));
+  const none = [el('p', 'hint', 'Suas figurinhas aparecem aqui. Elas se ganham jogando no boteco.'), button('btn', 'Abrir o jogo', () => { closePopover(); if ($('jogo').hidden) toggleGame(); })];
+  popover($('btn-stickers'), head, ...(stickers.length ? [grid] : none));
+}
 
 function chime(up) {
   try {
@@ -385,7 +589,7 @@ function renderMembers() {
   const box = $('members');
   const row = (key, id, on) => {
     const b = button('member', '', () => openPerson(b, key, id));
-    b.append(avatar(key), el('span', 'vname', deviceName(key, id)));
+    b.append(avatar(key), id ? nameWithDoing('vname', key, id) : el('span', 'vname', deviceName(key, id)));
     if (id) b.dataset.conn = id;
     if (isAdmin(key)) { b.classList.add('admin'); b.insertAdjacentHTML('beforeend', icon('crown')); b.title = isOwner(key) ? 'Dono do servidor' : 'Administra o Orbital'; }
     if (on) b.firstChild.classList.add('on');
@@ -1088,6 +1292,7 @@ function clearServer() {
   view = null;
   online = new Map();
   voiceRoster = {};
+  setDoing(null);
   $('search').value = '';
   $('results').hidden = true;
   setReply(null);
@@ -1184,6 +1389,7 @@ function openApp() {
   paintMe();
 }
 
+let abriuJogo = false; // ?jogo=1 (app do Boteco) abre o jogo uma vez
 const handlers = {
   // sala por código, ou a malha do canal de voz em que acabei de entrar
   joined(msg) {
@@ -1244,14 +1450,18 @@ const handlers = {
     }
     openApp();
     renderRail();
+    $('btn-stickers').hidden = false;
+    loadStickers();
+    pollGame();
     if (back && same) { // a conexão caiu e voltou
       for (const f of feeds.values()) f.loaded = false;
       if (voiceChannel !== null && !channel(voiceChannel)) lostCall();
       if (voiceChannel !== null) send({ type: 'voice', channel: voiceChannel });
-      if (channel(view)) { showFeed(view); callChanged(); } else openSomeChannel();
+      if (channel(view)) { showFeed(view); callChanged(); tellChannel(); } else openSomeChannel();
       return;
     }
     openSomeChannel();
+    if (!abriuJogo && new URLSearchParams(location.search).get('jogo') === '1') { abriuJogo = true; toggleGame(); }
   },
   servers(msg) {
     servers = msg.servers;
@@ -1296,10 +1506,11 @@ const handlers = {
     if (!c) return;
     c.last = m.id;
     addMessage(c.id, m);
+    if (c.id === view) tellMessage(m);
     if ((c.id === view && !document.hidden) || m.author === me) markSeen(c.id);
     renderTree();
   },
-  deleted(msg) { removeMessage(msg.channel, msg.id); },
+  deleted(msg) { removeMessage(msg.channel, msg.id); if (msg.channel === view) tell({ saru: 'apagou', id: msg.id }); },
 };
 
 /// O canal de voz em que eu estava foi apagado.
@@ -1334,6 +1545,10 @@ $('btn-file').onclick = () => $('pick-file').click();
 $('pick-file').onchange = (e) => { sendFiles([...e.target.files]); e.target.value = ''; };
 $('btn-mic').onclick = toggleMute;
 $('btn-deafen').onclick = toggleDeafen;
+$('game-mic').onclick = toggleMute;
+$('game-ear').onclick = toggleDeafen;
+$('btn-stickers').onclick = openStickers;
+for (const b of document.querySelectorAll('.near')) b.onclick = stopNearby;
 $('btn-share').onclick = toggleShare;
 $('btn-voice').onclick = startMic;
 $('btn-hang').onclick = hangUp;

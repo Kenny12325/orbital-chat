@@ -227,10 +227,15 @@ function volumeControl(vol, label, onChange) {
 
 const isScreenAudio = (peer, a) => a.stream === peer.screen || a.stream.getVideoTracks().length > 0;
 
+/// Voz por perto (opção do jogo): apelido da conta -> 0 a 1; null = desligada. Só vale para a voz, nunca para a tela.
+let nearby = null;
+const nearLevel = (peer) => nearby?.get(orbId(peer.key)) ?? 1; // quem não está no jogo fica normal
+
 function applyVolume(peer) {
   for (const a of peer.audios) {
-    const vol = isScreenAudio(peer, a) ? peer.screenVol : peer.vol;
-    const gain = vol.muted || deafened ? 0 : vol.level * prefs.outVol / 100;
+    const screen = isScreenAudio(peer, a);
+    const vol = screen ? peer.screenVol : peer.vol;
+    const gain = vol.muted || deafened ? 0 : vol.level * (screen ? 1 : nearLevel(peer)) * prefs.outVol / 100;
     // Até 100% toca pelo <audio>, que o cancelamento de eco do navegador enxerga.
     // Acima disso o <audio> não chega: só aí entra o amplificador.
     a.el.volume = Math.min(gain, 1);
