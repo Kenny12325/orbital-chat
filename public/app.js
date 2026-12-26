@@ -10,6 +10,7 @@ const TEXT = 1; // canais fixos do modo por código
 const VOICE = 2;
 
 let ws = null;
+const VARIOS = false; // vários servidores: pronto, mas desligado por enquanto (ver MANY_SERVERS no main.rs)
 let mode = 'code';
 let me = null; // chave da minha conta (guild)
 let admin = false;
@@ -307,7 +308,7 @@ function paintSpeaking() {
 
 // ---------- Boteco dos macacos: a mesa do servidor, dentro do Orbital ----------
 const MESA = 'https://mesa.178-105-150-139.sslip.io';
-let mesaDe = null; // código da mesa aberta
+let mesaDe = null; // servidor da sala aberta
 
 /// Apelido curto da conta: a mesa só precisa saber de quem é cada voz.
 function orbId(key) {
@@ -316,26 +317,20 @@ function orbId(key) {
   return h.toString(36);
 }
 
-async function mesaCode() {
-  if (mode === 'guild') return servers.find((s) => s.id === server)?.mesa;
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`mesa:${myRoom}`));
-  return [...new Uint8Array(hash)].slice(0, 10).map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 async function toggleGame() {
   const box = $('jogo');
   if (!box.hidden) { showGame(false); return; }
-  const code = await mesaCode();
-  if (!code) { toast('Abra um servidor para jogar com ele.'); return; }
-  if (mesaDe !== code) {
+  if (mode !== 'guild') { toast('Entre com a sua conta para jogar.'); return; }
+  if (mesaDe !== server) {
+    const r = await fetch(`/api/mesa?server=${server}`).catch(() => null);
+    if (!r?.ok) { toast('Não consegui abrir a sala. Tente de novo.'); return; }
+    const { passe } = await r.json();
     const frame = el('iframe');
-    const name = mode === 'guild' ? person(me).name : myName;
-    const where = mode === 'guild' ? servers.find((s) => s.id === server).name : myRoom;
-    frame.src = `${MESA}/?${new URLSearchParams({ sala: `orb-${code}`, nome: name.slice(0, 18), nomeSala: where.slice(0, 28), orb: orbId(myKey()), embed: '1' })}`;
+    frame.src = `${MESA}/?${new URLSearchParams({ embed: '1', passe })}`;
     frame.title = 'Boteco dos macacos';
     frame.allow = 'autoplay; clipboard-write; fullscreen';
     box.replaceChildren(frame);
-    mesaDe = code;
+    mesaDe = server;
   }
   showGame(true);
 }
@@ -364,7 +359,11 @@ function tellGame() {
   frame.contentWindow.postMessage({ saru: 'falando', ids }, MESA);
 }
 
-window.addEventListener('message', (e) => { if (e.origin === MESA && e.data?.saru === 'fechar') closeGame(); });
+window.addEventListener('message', (e) => {
+  if (e.origin !== MESA) return;
+  if (e.data?.saru === 'fechar') closeGame();
+  if (e.data?.saru === 'atualizar') offerUpdate('pagina');
+});
 
 function chime(up) {
   try {
@@ -994,7 +993,8 @@ function openServerMenu() {
   const item = (text, act) => button('btn', text, () => { closePopover(); act(); });
   const head = el('div', 'pop-head');
   head.append(el('b', '', s.name));
-  const nodes = [head, item('Convidar pessoas', () => ask('server-invite')), item('Membros', openServerMembers)];
+  const nodes = [head, item('Membros', openServerMembers)];
+  if (VARIOS) nodes.splice(1, 0, item('Convidar pessoas', () => ask('server-invite')));
   if (manager()) {
     nodes.push(item('Canais', openChannels), item('Renomear', () => {
       dialog(el('h2', '', 'Renomear servidor'), askForm('Nome do servidor', s.name, 'Salvar', (nome) => { ask('server-rename', { nome }); $('dlg').close(); }, s.name));
@@ -1002,8 +1002,8 @@ function openServerMenu() {
     }));
   }
   if (admin) nodes.push(item('Pessoas e acessos', openAccess));
-  if (s.member) nodes.push(sureButton('btn', 'Sair do servidor', 'Sair mesmo?', () => { closePopover(); ask('server-leave'); }));
-  if (manager()) nodes.push(item('Excluir servidor', () => openDeleteServer(s)));
+  if (VARIOS && s.member) nodes.push(sureButton('btn', 'Sair do servidor', 'Sair mesmo?', () => { closePopover(); ask('server-leave'); }));
+  if (VARIOS && manager()) nodes.push(item('Excluir servidor', () => openDeleteServer(s)));
   popover($('server-head'), ...nodes);
 }
 
@@ -1102,6 +1102,38 @@ function openSomeChannel() {
   openChannel((texts.find((c) => c.id === last) || texts.reduce((a, b) => ((b.last || 0) > (a.last || 0) ? b : a))).id);
 }
 
+// ---------- Atualização ----------
+// No navegador, recarregar já traz a versão nova. Os apps não têm esse botão, então recebem um aviso.
+const PAGINA = document.querySelector('meta[name=versao]').content;
+/// versionCode do app do Android; 0 fora dele. As duas primeiras versões não se identificavam.
+const APK = Number(navigator.userAgent.match(/OrbitalApp\/(\d+)/)?.[1]) || (/; wv\)/.test(navigator.userAgent) ? 2 : /Pixel 9\).* Chrome\/131\.0\.0\.0 /.test(navigator.userAgent) ? 1 : 0);
+const NO_APP = APK > 0 || !!window.chrome?.webview;
+
+async function checkUpdate() {
+  if (!NO_APP) return;
+  const v = await fetch('/api/versao', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  if (!v) return;
+  if (APK && v.apk > APK) offerUpdate('apk');
+  else if (v.pagina !== PAGINA) offerUpdate('pagina');
+}
+
+function offerUpdate(what) {
+  if (!NO_APP || $('update').dataset.what === 'apk') return;
+  $('update').dataset.what = what;
+  $('update').hidden = false;
+}
+
+$('btn-update').onclick = () => {
+  if ($('update').dataset.what === 'pagina') { location.reload(); return; }
+  $('btn-update').textContent = 'Baixando…';
+  $('btn-update').disabled = true;
+  setTimeout(() => { $('btn-update').textContent = 'Atualizar'; $('btn-update').disabled = false; }, 15000);
+  location.href = '/baixar/OrbitalChat.apk';
+};
+checkUpdate();
+setInterval(checkUpdate, 3 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+
 // ---------- Conexão ----------
 function join(e) {
   e.preventDefault();
@@ -1145,7 +1177,8 @@ function openApp() {
   $('server-name').textContent = title;
   $('rail-home').title = title;
   $('rail-home').hidden = mode === 'guild';
-  $('rail-servers').hidden = $('rail-add').hidden = mode !== 'guild';
+  $('rail-servers').hidden = mode !== 'guild';
+  $('rail-add').hidden = mode !== 'guild' || !VARIOS;
   $('conn-status').textContent = 'online';
   $('search-box').hidden = mode !== 'guild';
   paintMe();
@@ -1188,6 +1221,7 @@ const handlers = {
 
   // servidores com login: chega ao entrar e a cada troca de servidor
   welcome(msg) {
+    checkUpdate(); // subir versão derruba a conexão: ao voltar já se sabe
     const back = !$('app').hidden;
     const same = server === msg.server;
     if (back && !same) clearServer();
@@ -1294,13 +1328,6 @@ function drawer(which) {
 }
 
 $('join-form').addEventListener('submit', join);
-$('btn-code').onclick = () => {
-  const code = $('join-form').hidden; // alterna entre a conta e o código
-  $('join-form').hidden = !code;
-  $('google').querySelector('a').hidden = code;
-  $('btn-code').textContent = code ? 'Entrar com o Google' : 'Tenho só um código de sala';
-  if (code) $('input-name').focus();
-};
 $('btn-photo').onclick = () => $('pick-photo').click();
 $('pick-photo').onchange = (e) => { if (e.target.files[0]) choosePhoto(e.target.files[0]); e.target.value = ''; };
 $('btn-file').onclick = () => $('pick-file').click();
@@ -1394,7 +1421,6 @@ if (BITRATE[savedQuality]) $('quality').value = savedQuality;
 fetch('/api/me').then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then(({ login, user }) => {
   canLogin = !!login;
   $('google').hidden = !canLogin;
-  $('btn-code').hidden = !canLogin;
   $('join-form').hidden = canLogin;
   if (user) { mode = 'guild'; connect(); }
 });

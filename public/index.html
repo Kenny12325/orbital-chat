@@ -2,6 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
+<meta name="versao" content="__VERSAO__">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Orbital Chat</title>
 <link rel="icon" href="/logo.png">
@@ -34,6 +35,8 @@
     <symbol id="i-get" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
   </svg>
 
+  <div id="update" class="update" role="status" hidden><span>Atualização disponível</span><button id="btn-update" type="button" class="btn primary">Atualizar</button></div>
+
   <section id="join-screen" class="join-screen">
     <div class="join-card">
       <img class="brand-mark" src="/logo.png" alt="" width="88" height="88">
@@ -48,7 +51,6 @@
         <label>Código da sala<input id="input-room" type="text" maxlength="40" placeholder="Invente um e passe para os amigos" autocomplete="off" required></label>
         <button id="btn-join" class="btn primary">Entrar na sala</button>
       </form>
-      <button id="btn-code" type="button" class="link" hidden>Tenho só um código de sala</button>
       <p id="join-error" class="error" hidden></p>
       <a class="download link" href="/baixar/OrbitalChat.exe" hidden>Baixar para Windows<span></span></a>
       <a class="link" href="/baixar/OrbitalChat.apk">Baixar para Android (APK)</a>

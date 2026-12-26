@@ -169,6 +169,27 @@ fn claims(jwt: &str, client: &str, nonce: &str, now: i64) -> Option<Identity> {
     .filter(|i| !i.sub.is_empty())
 }
 
+/// Passe para a sala de jogos: o jogo confere a assinatura e só então deixa sentar.
+/// Formato: base64url(JSON) + "." + base64url(HMAC-SHA256 dessa primeira parte).
+pub fn game_pass(secret: &str, data: &Value) -> String {
+    use hmac::{Hmac, Mac};
+    let body = B64.encode(data.to_string());
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("aceita qualquer tamanho");
+    mac.update(body.as_bytes());
+    format!("{body}.{}", B64.encode(mac.finalize().into_bytes()))
+}
+
+/// Apelido curto da conta na sala de jogos (FNV-1a em base 36); o app.js faz a mesma conta em `orbId`.
+pub fn game_id(key: &str) -> String {
+    let mut h = format!("orb:{key}").chars().fold(0xcbf29ce484222325u64, |h, c| (h ^ c as u64).wrapping_mul(0x100000001b3));
+    let mut out = Vec::new();
+    while h > 0 {
+        out.push(char::from_digit((h % 36) as u32, 36).unwrap_or('0'));
+        h /= 36;
+    }
+    out.iter().rev().collect()
+}
+
 /// Senha temporária do coturn (`use-auth-secret`): HMAC-SHA1 do usuário, que é a hora em que ela vence.
 pub fn relay_pass(secret: &str, until: i64) -> (String, String) {
     use hmac::{Hmac, Mac};
@@ -200,6 +221,15 @@ mod tests {
         ] {
             assert!(claims(&jwt(|c| c[campo] = valor.clone()), "app", "n", 1).is_none(), "{campo}");
         }
+    }
+
+    #[test]
+    fn passe_do_jogo() {
+        // os mesmos valores são conferidos em saru-mesa/tests/servidor.test.js
+        let p = game_pass("segredo", &json!({ "s": "orb-s1" }));
+        assert_eq!(p, "eyJzIjoib3JiLXMxIn0.Kl2zN2_V7NZtGqnqpf8u4e-S9ptV4agtA-xrav3ZKhI");
+        assert_ne!(p, game_pass("outro", &json!({ "s": "orb-s1" })));
+        assert_eq!(game_id("u1"), "y03r22ea9kaa");
     }
 
     #[test]

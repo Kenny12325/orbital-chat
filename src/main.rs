@@ -64,6 +64,8 @@ struct App {
     db: Db,
     google: Option<auth::Google>,
     images: String,
+    /// Segredo em comum com o jogo, para assinar os passes.
+    game: Option<String>,
     /// Logins feitos no navegador que o app do Android ainda vai buscar (hash do bilhete).
     tickets: Mutex<HashMap<String, auth::Ticket>>,
     /// Retransmissor (coturn): endereço e segredo em comum com ele.
@@ -248,7 +250,8 @@ impl App {
             }
         }
         match (kind, user, server) {
-            ("join", _, None) if room.is_none() => {
+            // sala por código, sem conta: só existe em instalação sem login (desenvolvimento)
+            ("join", _, None) if room.is_none() && self.google.is_none() => {
                 let code = or(field(msg, "room", 40).to_lowercase(), "geral");
                 if let Some(c) = self.conns.lock().unwrap().get_mut(&id) {
                     c.name = or(field(msg, "name", 40), "Sem nome");
@@ -365,6 +368,11 @@ impl App {
     /// se a pessoa foi parar em outro no meio do caminho, o pedido não cai no servidor errado.
     fn handle_server(&self, id: u64, user: &User, server: i64, kind: &str, msg: &Value) {
         let done = match kind {
+            // por enquanto é um servidor só, com todo mundo dentro
+            "server-create" | "server-join" | "server-leave" | "server-delete" | "server-invite" if !MANY_SERVERS => {
+                self.deny(id, "Por enquanto o Orbital tem um servidor só.");
+                Ok(())
+            }
             "server-create" => self.server_create(id, user, &field(msg, "nome", 40)),
             "server-join" => self.server_join(id, user, &field(msg, "convite", 64)),
             "server-switch" => {
@@ -617,6 +625,9 @@ impl FromRequestParts<Shared> for Admin {
     }
 }
 
+/// Vários servidores ficam para depois: o código está pronto, mas desligado. A tela tem a mesma chave (`VARIOS` no app.js).
+const MANY_SERVERS: bool = false;
+
 const CSP: &str = "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; \
     connect-src 'self' ws: wss:; style-src 'self'; object-src 'none'; base-uri 'none'; \
     frame-src https://mesa.178-105-150-139.sslip.io; form-action 'self'; frame-ancestors 'none'";
@@ -644,8 +655,43 @@ async fn index(
         }
         Ok(_) => StatusCode::FORBIDDEN.into_response(),
         // visita comum, sem pedido de WebSocket
-        Err(_) => asset("text/html; charset=utf-8", include_str!("../public/index.html")),
+        Err(_) => asset("text/html; charset=utf-8", include_str!("../public/index.html").replace("__VERSAO__", page_version())),
     }
+}
+
+/// Muda sempre que a página muda: é o que diz aos apps abertos que saiu versão nova.
+fn page_version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        auth::hash(concat!(
+            include_str!("../public/index.html"), include_str!("../public/app.js"), include_str!("../public/settings.js"),
+            include_str!("../public/call.js"), include_str!("../public/styles.css"),
+        ))[..12].to_string()
+    })
+}
+
+/// `apk` é o versionCode publicado, anotado ao lado do arquivo na hora de subir.
+async fn version() -> Response {
+    let apk = std::fs::read_to_string("/baixar/apk.txt").ok().and_then(|t| t.trim().parse::<i64>().ok()).unwrap_or(0);
+    ([(CACHE_CONTROL, "no-store")], Json(json!({ "pagina": page_version(), "apk": apk }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct Table {
+    server: i64,
+}
+
+/// Uma sala de jogos por servidor, aberta a todos os membros. O passe diz ao jogo quem é a pessoa.
+async fn game(State(app): State<Shared>, Member(user): Member, Query(q): Query<Table>) -> Response {
+    if !app.db.can_enter(q.server, &user).unwrap_or(false) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(secret) = &app.game else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let pass = auth::game_pass(secret, &json!({
+        "s": format!("orb-s{}", q.server), "ns": app.db.server_name(q.server).unwrap_or_default(),
+        "o": auth::game_id(&user.key()), "n": user.name, "ate": now() + 24 * 3600 * 1000,
+    }));
+    ([(CACHE_CONTROL, "no-store")], Json(json!({ "passe": pass }))).into_response()
 }
 
 async fn me(State(app): State<Shared>, headers: HeaderMap) -> Json<Value> {
@@ -916,7 +962,7 @@ async fn main() {
     std::fs::create_dir_all(&images).expect("sem pasta de dados");
     let db = Db::open(&format!("{data}/orbital.db"), &var("ORBITAL_ADMIN", "").trim().to_lowercase(), &var("ORBITAL_NOME", "Orbital"), now()).expect("banco não abriu");
     let relay = Some((var("ORBITAL_RELE_IP", ""), var("ORBITAL_RELE_SEGREDO", ""))).filter(|(ip, secret)| !ip.is_empty() && !secret.is_empty());
-    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, tickets: Mutex::default(), relay });
+    let app = Arc::new(App { conns: Mutex::default(), next_id: AtomicU64::new(0), db, google: auth::Google::from_env(), images, game: Some(var("MESA_SEGREDO", "")).filter(|s| !s.is_empty()), tickets: Mutex::default(), relay });
 
     let js = |body: &'static str| get(move || async move { asset("text/javascript; charset=utf-8", body) });
     let router = Router::new()
@@ -934,6 +980,8 @@ async fn main() {
         .route("/auth/app", get(app_session))
         .route("/auth/logout", post(logout))
         .route("/api/me", get(me))
+        .route("/api/versao", get(version))
+        .route("/api/mesa", get(game))
         .route("/api/channels/{id}/messages", get(history))
         .route("/api/search", get(search))
         .route("/api/members", get(members).post(change_member))

@@ -16,6 +16,7 @@ services:
       ORBITAL_DATA: /dados
       ORBITAL_NOME: "${ORBITAL_NOME:-Orbital}" # nome do primeiro servidor, só na criação dele
       ORBITAL_URL: "https://${ORBITAL_DOMINIO}"
+      MESA_SEGREDO: "${MESA_SEGREDO:-}" # o mesmo do saru-mesa: assina a entrada na sala de jogos
       ORBITAL_ADMIN: "${ORBITAL_ADMIN:-}" # e-mail do Google de quem administra
       ORBITAL_RELE_IP: "${ORBITAL_RELE_IP:-}"
       ORBITAL_RELE_SEGREDO: "${ORBITAL_RELE_SEGREDO:-}"

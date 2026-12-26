@@ -40,12 +40,6 @@ fn message(r: &Row) -> Res<Value> {
 
 const COLS: &str = "SELECT id,channel,author,ts,text,extra FROM messages";
 
-/// Código da mesa de jogos do servidor: segredo entre os membros, sem revelar o convite.
-fn mesa_code(invite: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(format!("mesa:{invite}")).iter().take(10).map(|b| format!("{b:02x}")).collect()
-}
-
 /// Código curto o bastante para ditar e longo o bastante para ninguém adivinhar.
 fn new_invite() -> String {
     crate::auth::random().chars().filter(char::is_ascii_alphanumeric).take(10).collect()
@@ -258,15 +252,18 @@ impl Db {
     pub fn servers(&self, user: &User) -> Res<Vec<Value>> {
         self.c()
             .prepare(
-                "SELECT s.id,s.nome,s.dono,m.membro IS NOT NULL,s.convite FROM servers s LEFT JOIN server_membros m ON m.server_id=s.id AND m.membro=?1
+                "SELECT s.id,s.nome,s.dono,m.membro IS NOT NULL FROM servers s LEFT JOIN server_membros m ON m.server_id=s.id AND m.membro=?1
                  WHERE m.membro IS NOT NULL OR ?2 ORDER BY m.membro IS NULL,s.id",
             )?
             .query_map(params![user.id, user.admin], |r| {
                 Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?,
-                    "owner": format!("u{}", r.get::<_, i64>(2)?), "member": r.get::<_, bool>(3)?,
-                    "mesa": mesa_code(&r.get::<_, String>(4)?) }))
+                    "owner": format!("u{}", r.get::<_, i64>(2)?), "member": r.get::<_, bool>(3)? }))
             })?
             .collect()
+    }
+
+    pub fn server_name(&self, server: i64) -> Option<String> {
+        self.c().query_row("SELECT nome FROM servers WHERE id=?1", [server], |r| r.get(0)).ok()
     }
 
     pub fn is_member(&self, server: i64, member: i64) -> Res<bool> {
