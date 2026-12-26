@@ -328,7 +328,7 @@ async function toggleGame() {
     const frame = el('iframe');
     frame.src = `${MESA}/?${new URLSearchParams({ embed: '1', passe })}`;
     frame.title = 'Boteco dos macacos';
-    frame.allow = 'autoplay; clipboard-write; fullscreen';
+    frame.allow = 'autoplay; clipboard-write; fullscreen; microphone';
     box.replaceChildren(frame);
     mesaDe = server;
   }
